@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>FUNGEN Calculator</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="grid-backdrop" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">FG</span>
+      <span class="brand-text">FUNGEN<span class="brand-sub">CALCULATOR</span></span>
+    </div>
+    <nav class="main-nav" aria-label="Primary">
+      <button type="button" class="nav-btn is-active" data-view="calculator">Calculator</button>
+      <button type="button" class="nav-btn" data-view="sweep">Frequency Sweep</button>
+      <button type="button" class="nav-btn" data-view="records">Records</button>
+      <button type="button" class="nav-btn" data-view="settings">Settings</button>
+    </nav>
+    <div class="topbar-status">
+      <span class="led" id="storage-led" title="LocalStorage status"></span>
+      <span id="storage-label">LOCAL</span>
+    </div>
+  </header>
+
+  <main class="app-main">
+
+    <!-- ============================ CALCULATOR ============================ -->
+    <section id="view-calculator" class="view is-active" aria-labelledby="calculator-heading">
+      <div class="calculator-grid">
+        <aside class="panel input-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Target specification</p>
+              <h1 id="calculator-heading" class="panel-title">Output configuration</h1>
+            </div>
+            <span class="chip chip-cyan">12-BIT</span>
+          </div>
+
+          <form id="calculator-form" autocomplete="off" novalidate>
+            <div class="field">
+              <label for="cfg-name">Configuration name</label>
+              <input id="cfg-name" name="name" type="text" maxlength="80" value="Function generator configuration">
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="frequency">Frequency</label>
+                <div class="input-unit">
+                  <input id="frequency" name="frequency" type="number" min="0" step="any" value="1000" required>
+                  <span>Hz</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="signal-type">Signal type</label>
+                <select id="signal-type" name="signalType">
+                  <option value="sine">Sine</option>
+                  <option value="triangle">Triangle</option>
+                  <option value="square">Square</option>
+                </select>
+              </div>
+            </div>
+
+            <fieldset class="field-group">
+              <legend>Amplitude specification</legend>
+              <div class="segmented" role="radiogroup" aria-label="Amplitude mode">
+                <label class="seg-option">
+                  <input type="radio" name="amplitudeMode" value="amplitude" checked>
+                  <span>Output Vpp</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="amplitudeMode" value="gain">
+                  <span>Direct gain</span>
+                </label>
+              </div>
+
+              <div id="amplitude-field" class="field">
+                <label for="amplitude-vpp">Desired output amplitude</label>
+                <div class="input-unit">
+                  <input id="amplitude-vpp" name="amplitudeVpp" type="number" step="any" min="0" value="4">
+                  <span>Vpp</span>
+                </div>
+              </div>
+
+              <div id="gain-field" class="field is-hidden">
+                <label for="vca-gain">VCA voltage gain</label>
+                <div class="input-unit">
+                  <input id="vca-gain" name="vcaGain" type="number" step="any" min="0" value="2">
+                  <span>V/V</span>
+                </div>
+              </div>
+
+              <p class="hint" id="internal-amp-note">Internal generator amplitude: 2.0000 Vpp.</p>
+            </fieldset>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="dc-offset">DC offset</label>
+                <div class="input-unit">
+                  <input id="dc-offset" name="dcOffset" type="number" step="any" value="0">
+                  <span>V</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="vca-model">VCA model</label>
+                <select id="vca-model" name="vcaModel">
+                  <option value="experimental">Experimental (measured)</option>
+                  <option value="theoretical">Theoretical JFET</option>
+                </select>
+              </div>
+            </div>
+
+            <fieldset class="field-group">
+              <legend>Integrator capacitor</legend>
+              <div class="segmented" role="radiogroup" aria-label="Capacitor mode">
+                <label class="seg-option">
+                  <input type="radio" name="capMode" value="auto" checked>
+                  <span>Automatic</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="capMode" value="forced">
+                  <span>Forced</span>
+                </label>
+              </div>
+              <div id="forced-cap-field" class="field is-hidden">
+                <label for="forced-cap">Forced capacitor MUX channel</label>
+                <select id="forced-cap" name="forcedCapIndex"></select>
+              </div>
+              <p class="hint">Automatic mode ranks every capacitor by symmetry, control-voltage margin and current margin.</p>
+            </fieldset>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-block">Calculate Configuration</button>
+              <button type="button" class="btn btn-ghost btn-block" id="load-defaults-btn">Load input defaults</button>
+            </div>
+            <p class="form-error" id="form-error" role="alert"></p>
+          </form>
+        </aside>
+
+        <section class="results-column" aria-live="polite">
+          <div id="report-empty" class="empty-state panel">
+            <div class="empty-graphic" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <h2>Ready for calculation</h2>
+            <p>Enter a target output specification and calculate the complete hardware configuration:
+              capacitor MUX, signal MUX, VCA DAC, VCO DAC and offset DAC.</p>
+            <dl class="empty-facts">
+              <div><dt>Engine</dt><dd>Analytical + bisection</dd></div>
+              <div><dt>Capacitors</dt><dd id="empty-cap-count">8</dd></div>
+              <div><dt>DAC channels</dt><dd>3 active / 4 physical</dd></div>
+            </dl>
+          </div>
+
+          <div id="report-banner" class="snapshot-banner is-hidden"></div>
+          <div id="report" class="report is-hidden"></div>
+        </section>
+      </div>
+    </section>
+
+        <!-- ============================= FREQUENCY SWEEP ======================== -->
+    <section id="view-sweep" class="view" aria-labelledby="sweep-heading">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">VCO frequency characterization</p>
+          <h1 id="sweep-heading" class="page-title">Frequency Sweep</h1>
+        </div>
+        <div class="page-actions">
+          <button type="button" class="btn btn-primary" id="sweep-start-btn">Start Sweep</button>
+          <button type="button" class="btn btn-ghost" id="sweep-stop-btn" disabled>Stop Sweep</button>
+          <button type="button" class="btn btn-ghost" id="sweep-export-btn" disabled>Export JSON</button>
+          <button type="button" class="btn btn-ghost" id="sweep-clear-btn" disabled>Clear</button>
+        </div>
+      </div>
+
+      <div class="sweep-grid">
+        <aside class="panel sweep-input-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Sweep parameters</p>
+              <h2 class="panel-title">Configuration</h2>
+            </div>
+          </div>
+
+          <form id="sweep-form" autocomplete="off" novalidate>
+            <div class="field-row">
+              <div class="field">
+                <label for="sweep-start">Start frequency</label>
+                <div class="input-unit">
+                  <input id="sweep-start" name="startFrequency" type="number" min="0" step="any" value="100" required>
+                  <span>Hz</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="sweep-stop">Stop frequency</label>
+                <div class="input-unit">
+                  <input id="sweep-stop" name="stopFrequency" type="number" min="0" step="any" value="100000" required>
+                  <span>Hz</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="sweep-step">Frequency step</label>
+                <div class="input-unit">
+                  <input id="sweep-step" name="stepFrequency" type="number" min="0" step="any" value="1000" required>
+                  <span>Hz</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="sweep-unit">Display unit</label>
+                <select id="sweep-unit" name="frequencyUnit">
+                  <option value="Hz">Hz</option>
+                  <option value="kHz" selected>kHz</option>
+                  <option value="MHz">MHz</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <legend>Calculator settings to use</legend>
+              <div class="field">
+                <label for="sweep-config-source">Configuration source</label>
+                <select id="sweep-config-source" name="configSource">
+                  <option value="current">Current calculator input + global settings</option>
+                  <option value="snapshot">Loaded record snapshot (if any)</option>
+                </select>
+              </div>
+              <p class="hint">The sweep captures a snapshot of the configuration when started. Changes to settings during a sweep do not affect in-progress results.</p>
+            </div>
+
+            <div class="sweep-progress">
+              <div class="progress-bar">
+                <div class="progress-fill" id="sweep-progress-fill" style="width: 0%"></div>
+              </div>
+              <div class="progress-stats">
+                <span id="sweep-progress-text">Ready</span>
+                <span class="progress-detail" id="sweep-progress-detail">—</span>
+              </div>
+            </div>
+
+            <div class="sweep-stats">
+              <div class="stat">
+                <span class="stat-label">Total points</span>
+                <span class="stat-value" id="sweep-total-points">—</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Completed</span>
+                <span class="stat-value" id="sweep-completed-points">0</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Failed</span>
+                <span class="stat-value" id="sweep-failed-points">0</span>
+              </div>
+            </div>
+          </form>
+        </aside>
+
+        <section class="sweep-results-column" aria-live="polite">
+          <div id="sweep-empty" class="empty-state panel">
+            <div class="empty-graphic" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <h2>Ready for sweep</h2>
+            <p>Configure the sweep parameters and click "Start Sweep". The calculator will step through each frequency point using the current hardware configuration and selected capacitor mode.</p>
+            <dl class="empty-facts">
+              <div><dt>Engine</dt><dd>Analytical + bisection per point</dd></div>
+              <div><dt>Capacitors</dt><dd id="sweep-empty-cap-count">8</dd></div>
+              <div><dt>DAC channels</dt><dd>3 active / 4 physical</dd></div>
+            </dl>
+          </div>
+
+          <div id="sweep-table-container" class="sweep-table-container is-hidden">
+            <div class="table-scroll">
+              <table class="data-table sweep-table" id="sweep-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th class="num">Desired (Hz)</th>
+                    <th class="num">Actual (Hz)</th>
+                    <th class="num">Error (Hz)</th>
+                    <th class="num">Error (%)</th>
+                    <th>Capacitor</th>
+                    <th class="num">Vc (V)</th>
+                    <th class="num">Vdac (V)</th>
+                    <th class="num">Vd (V)</th>
+                    <th class="num">Gain</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="sweep-table-body"></tbody>
+              </table>
+            </div>
+            <div id="sweep-table-empty" class="empty-inline is-hidden">
+              No sweep results yet.
+            </div>
+          </div>
+        </section>
+      </div>
+    </section><!-- ============================= RECORDS ============================== -->
+    <section id="view-records" class="view" aria-labelledby="records-heading">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">Historical configurations</p>
+          <h1 id="records-heading" class="page-title">Records</h1>
+        </div>
+        <div class="page-actions">
+          <button type="button" class="btn btn-ghost" id="import-records-btn">Import JSON</button>
+          <button type="button" class="btn btn-ghost" id="export-records-btn">Export all</button>
+          <input type="file" id="import-records-file" accept=".json,application/json" class="visually-hidden">
+        </div>
+      </div>
+
+      <div class="panel records-panel">
+        <div class="records-toolbar">
+          <div class="search-box">
+            <span class="search-icon" aria-hidden="true"></span>
+            <input type="search" id="record-search" placeholder="Search name, signal, capacitor, frequency…" aria-label="Search records">
+          </div>
+          <label class="sort-control">
+            <span>Sort</span>
+            <select id="record-sort">
+              <option value="date-desc">Newest first</option>
+              <option value="date-asc">Oldest first</option>
+              <option value="name-asc">Name A–Z</option>
+              <option value="frequency-asc">Frequency ↑</option>
+              <option value="frequency-desc">Frequency ↓</option>
+            </select>
+          </label>
+          <span class="records-count" id="records-count">0 records</span>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data-table records-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Saved</th>
+                <th class="num">Frequency</th>
+                <th>Signal</th>
+                <th class="num">Amplitude</th>
+                <th class="num">Offset</th>
+                <th>Capacitor</th>
+                <th>VCA model</th>
+                <th>Status</th>
+                <th class="actions-col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="records-body"></tbody>
+          </table>
+        </div>
+        <div id="records-empty" class="empty-inline is-hidden">
+          No saved configurations yet. Calculate a configuration and use “Save record”.
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================= SETTINGS ============================= -->
+    <section id="view-settings" class="view" aria-labelledby="settings-heading">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">Hardware model</p>
+          <h1 id="settings-heading" class="page-title">Settings</h1>
+        </div>
+        <div class="page-actions">
+          <button type="button" class="btn btn-ghost" id="restore-defaults-btn">Restore defaults</button>
+          <button type="button" class="btn btn-ghost btn-danger-ghost" id="reset-settings-btn">Reset saved settings</button>
+          <button type="button" class="btn btn-primary" id="save-settings-btn">Save settings</button>
+        </div>
+      </div>
+
+      <p class="settings-intro">All values are stored in SI units internally. Changes are recalculated against the current calculator input when saved. Restoring defaults never deletes saved records.</p>
+      <div id="settings-status" class="settings-status is-hidden"></div>
+      <form id="settings-form" class="settings-grid" autocomplete="off" novalidate></form>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="modal-root"></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/dac.js"></script>
+  <script src="js/mux.js"></script>
+  <script src="js/vca.js"></script>
+  <script src="js/vco.js"></script>
+  <script src="js/calculations.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
