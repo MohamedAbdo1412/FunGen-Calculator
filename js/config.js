@@ -57,13 +57,37 @@
         max: 5.0
       },
 
-      // MOSFET drain voltage drop parameter (frequency-dependent).
-      // Equation: Vd = 3.0853e-5 * pow(frequency_hz, 0.8534)
-      // Input: desired/requested VCO frequency in Hz
-      // Output: Vd in volts
+      // MOSFET drain voltage drop parameter (piecewise empirical equation).
+      // Vd is calculated from the requested frequency using calibrated piecewise equations.
+      // Two ranges: 1000-10000 Hz and 10000-100000 Hz.
+      // For f in [1000, 10000]: x = log10(f/1000); y = c3*x^3 + c2*x^2 + c1*x + c0; Vd = 10^y
+      // For f in (10000, 100000]: t = log10(f/10000); y = d3*t^3 + d2*t^2 + d1*t + d0; Vd = 10^y
       vd: {
-        coefficient: 3.0853e-5,
-        exponent: 0.8534
+        mode: 'piecewise',
+        ranges: [
+          {
+            fMinHz: 1000,
+            fMaxHz: 10000,
+            referenceHz: 1000,
+            coeffs: {
+              c3: -0.000691230072893845,
+              c2: -0.0235965062209673,
+              c1: 0.90197314351171,
+              c0: -1.95860731484178
+            }
+          },
+          {
+            fMinHz: 10000,
+            fMaxHz: 100000,
+            referenceHz: 10000,
+            coeffs: {
+              c3: -0.000705703155832451,
+              c2: -0.02288220175426715,
+              c1: 0.8526977490313373,
+              c0: -1.080921944537738
+            }
+          }
+        ]
       }
     },
 

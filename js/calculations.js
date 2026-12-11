@@ -655,7 +655,7 @@
                 var vcoCand = FUNGEN.dac.atCode(vcoElec.code + vcoOff, cfg.dacs.vco, invVco.value);
                 if (vcoCand.codeClamped) continue;
                 var vcoCandMap = applyMapping(vcoCand.actualVoltage, cfg.vco.control);
-                var vcoCandAt = FUNGEN.vco.computeAtVc(vcoCandMap.value, cfg.vco, selectedCap.capacitance, input.frequency);
+                var vcoCandAt = FUNGEN.vco.computeAtVc(vcoCandMap.value, cfg.vco, selectedCap.capacitance, input.frequency, true);
                 if (!vcoCandAt.valid) continue;
                 var vcoError = Math.abs(vcoCandAt.frequency - input.frequency);
                 if (vcoError < bestVcoError - 1e-12) {
@@ -675,7 +675,7 @@
                 'vco_map_clamp');
             }
             vcoResult.actualControlVoltage = actualVcoMap.value;
-            var actualVco = FUNGEN.vco.computeAtVc(actualVcoMap.value, cfg.vco, selectedCap.capacitance, input.frequency);
+            var actualVco = FUNGEN.vco.computeAtVc(actualVcoMap.value, cfg.vco, selectedCap.capacitance, input.frequency, true);
             vcoResult.actualDerived = actualVco;
             if (!actualVco.valid) {
               addError(report, 'VCO', 'Actual VCO operating point is invalid: ' + actualVco.errors.join(' '), 'vco_actual_invalid');
@@ -730,14 +730,37 @@
           'Vth = ' + cfg.vco.vsat.toFixed(6) + ' * ' + cfg.vco.r10.toFixed(2) + ' / (' +
             cfg.vco.r9.toFixed(2) + ' + ' + cfg.vco.r10.toFixed(2) + ')',
           finite(derived.vth) ? derived.vth.toFixed(8) : '-', 'V');
+
+        // Piecewise empirical Vd equation details
         var vdCfg = cfg.vco.vd || {};
-        var vdCoeff = finite(vdCfg.coefficient) ? Number(vdCfg.coefficient) : 3.0853e-5;
-        var vdExp = finite(vdCfg.exponent) ? Number(vdCfg.exponent) : 0.8534;
-        addDetail(report, 'VCO', 'MOSFET drain voltage (frequency-dependent)',
-          'Vd = coefficient * frequency_hz^exponent',
-          'Vd = ' + vdCoeff.toExponential(6) + ' * ' + (finite(derived.vc) ? derived.vc.toFixed(8) : '?') + '^' + vdExp.toFixed(4),
-          finite(derived.vd) ? Number(derived.vd).toFixed(8) : '-', 'V',
-          'Vd is calculated from the desired/requested VCO frequency, not a fixed parameter.');
+        if (vdCfg.mode === 'piecewise' && Array.isArray(vdCfg.ranges)) {
+          var f = input.frequency;
+          var range = vdCfg.ranges.find(function (r) { return f >= r.fMinHz && f <= r.fMaxHz; }) || vdCfg.ranges[0];
+          var ref = range.referenceHz || 1000;
+          var c = range.coeffs || {};
+          var x = Math.log10(f / ref);
+          var x2 = x * x;
+          var x3 = x2 * x;
+          var y = (c.c3 || 0) * x3 + (c.c2 || 0) * x2 + (c.c1 || 0) * x + (c.c0 || 0);
+          var Vd_calc = Math.pow(10, y);
+
+          addDetail(report, 'VCO', 'MOSFET drain voltage (piecewise empirical)',
+            'Vd = 10^(c3·x³ + c2·x² + c1·x + c0)  where  x = log10(f / f_ref)',
+            'Range: ' + range.fMinHz + '–' + range.fMaxHz + ' Hz, f_ref = ' + ref + ' Hz, x = log10(' + f + '/' + ref + ') = ' + x.toFixed(6) +
+            ', y = ' + (c.c3 || 0).toExponential(4) + '·' + x3.toExponential(4) + ' + ' + (c.c2 || 0).toExponential(4) + '·' + x2.toExponential(4) + ' + ' + (c.c1 || 0).toExponential(4) + '·' + x.toExponential(4) + ' + ' + (c.c0 || 0).toExponential(4) + ' = ' + y.toExponential(4),
+            'Vd = 10^' + y.toExponential(4) + ' = ' + Vd_calc.toExponential(4) + ' V (calc), ' + (finite(derived.vd) ? Number(derived.vd).toFixed(8) : '-') + ' V (used)',
+            'V', 'Vd is calculated from the piecewise empirical equation using the requested frequency. Coefficients from calibration.');
+        } else {
+          // Legacy power-law mode
+          var vdCoeff = finite(vdCfg.coefficient) ? Number(vdCfg.coefficient) : 3.0853e-5;
+          var vdExp = finite(vdCfg.exponent) ? Number(vdCfg.exponent) : 0.8534;
+          addDetail(report, 'VCO', 'MOSFET drain voltage (frequency-dependent)',
+            'Vd = coefficient * frequency_hz^exponent',
+            'Vd = ' + vdCoeff.toExponential(6) + ' * ' + (finite(derived.vc) ? derived.vc.toFixed(8) : '?') + '^' + vdExp.toFixed(4),
+            finite(derived.vd) ? Number(derived.vd).toFixed(8) : '-', 'V',
+            'Vd is calculated from the desired/requested VCO frequency, not a fixed parameter.');
+        }
+
         addDetail(report, 'VCO', 'MOSFET current',
           'Im1 = (V+ - Vd) / R5',
           'Im1 = (' + (finite(derived.vPlus) ? derived.vPlus.toFixed(8) : '?') + ' - ' + (finite(derived.vd) ? Number(derived.vd).toFixed(8) : '?') +

@@ -8,7 +8,6 @@
  *   V+      = Vc * R8 / (R6 + R8)
  *   Iref    = (Vc - V+) / R7
  *   Vth     = Vsat * R10 / (R9 + R10)
- *   Vd      = 3.0853e-5 * frequency_hz^0.8534   (frequency-dependent)
  *   Im1     = (V+ - Vd) / R5
  *   S1      = Iref / C
  *   S2      = (Im1 - Iref) / C
@@ -79,16 +78,12 @@
     };
   }
 
-  function computeVd(cfg, targetHz) {
-    var vdCfg = cfg.vd;
-    if (!vdCfg || typeof vdCfg !== 'object') return finite(vdCfg) ? Number(vdCfg) : 0;
-    var coeff = finite(vdCfg.coefficient) ? Number(vdCfg.coefficient) : 3.0853e-5;
-    var exp = finite(vdCfg.exponent) ? Number(vdCfg.exponent) : 0.8534;
-    var f = finite(targetHz) && targetHz > 0 ? Number(targetHz) : 0;
-    return coeff * Math.pow(f, exp);
-  }
-
-  function computeAtVc(vc, cfg, capacitance, targetHz) {
+  /**
+   * Compute VCO frequency given Vc, Vd, C, and config.
+   * This is the forward model: f = f(Vc, Vd, C).
+   * Returns { frequency, valid, errors, vPlus, iRef, vth, im1, iDiff, s1, s2, ... }
+   */
+  function computeFrequencyAtVcVd(vc, vd, cfg, capacitance) {
     var C = Number(capacitance);
     var errors = [];
     var vPlus = NaN;
@@ -103,7 +98,6 @@
     var period = NaN;
     var frequency = NaN;
     var frequencySym = NaN;
-    var vd = computeVd(cfg, targetHz);
 
     if (!finite(vc)) errors.push('Control voltage Vc is not a finite number.');
     if (!finite(C) || C <= 0) errors.push('Integrator capacitance must be greater than zero.');
@@ -112,7 +106,7 @@
     if (!finite(cfg.r7) || cfg.r7 === 0) errors.push('Reference current is undefined (R7 = 0).');
     if (!finite(cfg.r9) || !finite(cfg.r10) || (cfg.r9 + cfg.r10) === 0) errors.push('Schmitt threshold is undefined (R9 + R10 = 0).');
     if (!finite(cfg.vsat)) errors.push('Vsat is not defined.');
-    if (!finite(vd)) errors.push('MOSFET voltage drop parameter Vd is not defined.');
+    if (!finite(vd)) errors.push('MOSFET voltage drop Vd is not a finite number.');
 
     if (errors.length === 0) {
       vPlus = (vc * cfg.r8) / (cfg.r6 + cfg.r8);
@@ -186,15 +180,62 @@
     };
   }
 
+  // computeAtVc uses piecewise Vd equation from config
+  function computeAtVc(vc, cfg, capacitance, targetHz) {
+    var vd = computeVdLegacy(cfg, targetHz);
+    return computeFrequencyAtVcVd(vc, vd, cfg, capacitance);
+  }
+
+  function computeVdFromPiecewise(vdCfg, targetHz) {
+    if (!vdCfg || typeof vdCfg !== 'object') return finite(vdCfg) ? Number(vdCfg) : 0;
+    if (vdCfg.mode === 'piecewise' && Array.isArray(vdCfg.ranges)) {
+      var f = finite(targetHz) && targetHz > 0 ? Number(targetHz) : 0;
+      for (var i = 0; i < vdCfg.ranges.length; i++) {
+        var range = vdCfg.ranges[i];
+        if (f >= range.fMinHz && f <= range.fMaxHz) {
+          var ref = range.referenceHz || 1000;
+          var c = range.coeffs || {};
+          var x = Math.log10(f / ref);
+          var x2 = x * x;
+          var x3 = x2 * x;
+          var y = (c.c3 || 0) * x3 + (c.c2 || 0) * x2 + (c.c1 || 0) * x + (c.c0 || 0);
+          return Math.pow(10, y);
+        }
+      }
+      // Frequency outside defined ranges - extrapolate using nearest range
+      var nearestRange = vdCfg.ranges[0];
+      if (f > vdCfg.ranges[vdCfg.ranges.length - 1].fMaxHz) {
+        nearestRange = vdCfg.ranges[vdCfg.ranges.length - 1];
+      }
+      var ref2 = nearestRange.referenceHz || 1000;
+      var c2 = nearestRange.coeffs || {};
+      var x2v = Math.log10(f / ref2);
+      var x2v2 = x2v * x2v;
+      var x2v3 = x2v2 * x2v;
+      var y2 = (c2.c3 || 0) * x2v3 + (c2.c2 || 0) * x2v2 + (c2.c1 || 0) * x2v + (c2.c0 || 0);
+      return Math.pow(10, y2);
+    }
+    // Fallback to old power-law if not piecewise
+    var coeff = finite(vdCfg.coefficient) ? Number(vdCfg.coefficient) : 3.0853e-5;
+    var exp = finite(vdCfg.exponent) ? Number(vdCfg.exponent) : 0.8534;
+    var f2 = finite(targetHz) && targetHz > 0 ? Number(targetHz) : 0;
+    return coeff * Math.pow(f2, exp);
+  }
+
+  function computeVdLegacy(cfg, targetHz) {
+    var vdCfg = cfg.vd;
+    return computeVdFromPiecewise(vdCfg, targetHz);
+  }
+
   function frequencyAtVc(vc, cfg, capacitance, targetHz) {
     return computeAtVc(vc, cfg, capacitance, targetHz);
   }
 
   function currentBoundaryVc(cfg, targetHz) {
     // Find Vc where Im1 == Iref (boundary of oscillation).
-    // V+ = Vc*R8/(R6+R8), Iref = Vc*R6/((R6+R8)*R7)
-    // Im1 = (V+ - Vd)/R5
-    var vd = computeVd(cfg, targetHz);
+    // For inverse numeric mode, we need to consider Vd at that Vc.
+    // Use legacy computeVd for boundary estimation.
+    var vd = computeVdLegacy(cfg, targetHz);
     var denom = (cfg.r6 + cfg.r8);
     if (denom === 0 || cfg.r5 === 0 || cfg.r7 === 0) return { valid: false, reason: 'Invalid resistor configuration.' };
     var a = cfg.r8 / (denom * cfg.r5) - cfg.r6 / (denom * cfg.r7);
@@ -204,7 +245,7 @@
   }
 
   function minValidVc(cfg, targetHz) {
-    var vd = computeVd(cfg, targetHz);
+    var vd = computeVdLegacy(cfg, targetHz);
     var denom = (cfg.r6 + cfg.r8);
     var vcIm1 = denom !== 0 && cfg.r8 !== 0 ? (vd * denom) / cfg.r8 : 0;
     var boundary = currentBoundaryVc(cfg, targetHz);
@@ -239,21 +280,21 @@
       var a = probeLo, b = hi;
       for (var i = 0; i < 100; i++) {
         var m = (a + b) / 2;
-        var am = computeAtVc(m, cfg, capacitance);
+        var am = computeAtVc(m, cfg, capacitance, targetHz);
         if (am.valid) a = m; else b = m;
       }
       hi = a;
-      atHi = computeAtVc(hi, cfg, capacitance);
+      atHi = computeAtVc(hi, cfg, capacitance, targetHz);
     }
     if (!atLo.valid && atHi.valid) {
       var a2 = probeLo, b2 = hi;
       for (var j = 0; j < 100; j++) {
         var m2 = (a2 + b2) / 2;
-        var am2 = computeAtVc(m2, cfg, capacitance);
+        var am2 = computeAtVc(m2, cfg, capacitance, targetHz);
         if (am2.valid) b2 = m2; else a2 = m2;
       }
       probeLo = b2;
-      atLo = computeAtVc(probeLo, cfg, capacitance);
+      atLo = computeAtVc(probeLo, cfg, capacitance, targetHz);
     }
 
     if (!atLo.valid || !atHi.valid) {
@@ -347,18 +388,18 @@
       }
     }
 
-    at = computeAtVc(mid, cfg, capacitance, targetHz);
+    var finalAt = computeAtVc(mid, cfg, capacitance, targetHz);
     return {
-      converged: converged && at.valid,
+      converged: converged && finalAt.valid,
       validRange: true,
       target: target,
       vc: mid,
-      vco: at,
+      vco: finalAt,
       range: range,
       iterations: iterations,
-      residual: at.valid ? (at.frequency - target) : NaN,
+      residual: finalAt.valid ? (finalAt.frequency - target) : NaN,
       tolerance: tolerance,
-      reason: (converged && at.valid) ? null : (!at.valid ? 'Solver reached an invalid operating point: ' + at.errors.join(' ') : 'Bisection did not converge within the iteration limit.')
+      reason: (converged && finalAt.valid) ? null : (!finalAt.valid ? 'Solver reached an invalid operating point: ' + finalAt.errors.join(' ') : 'Bisection did not converge within the iteration limit.')
     };
   }
 
@@ -384,10 +425,12 @@
     inverseMapping: inverseMapping,
     threshold: threshold,
     referenceValues: referenceValues,
-    computeVd: computeVd,
+    computeVd: computeVdLegacy, // For backward compatibility
+    computeFrequencyAtVcVd: computeFrequencyAtVcVd,
     computeAtVc: computeAtVc,
     frequencyAtVc: frequencyAtVc,
     currentBoundaryVc: currentBoundaryVc,
+    minValidVc: minValidVc,
     analyzeRange: analyzeRange,
     solveForFrequency: solveForFrequency,
     controlWindow: controlWindow

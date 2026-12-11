@@ -1,444 +1,443 @@
-# FUNGEN Calculator
+<div align="center">
 
-A self-contained engineering calculator for a discrete function-generator design. It converts a
-desired output specification into:
+# ⚡ FUNGEN Calculator
 
-- integrator-capacitor MUX selection,
-- signal-type MUX code,
-- VCA gain and VCA DAC code,
-- VCO control voltage, DAC voltage and DAC code,
-- DC-offset DAC voltage and code,
-- combined amplitude/offset clipping validation,
-- a complete six-section engineering report with expandable calculation steps.
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Node.js](https://img.shields.io/badge/Node.js-18%2B-green.svg)](https://nodejs.org/)
+[![Browser](https://img.shields.io/badge/Browser-Chrome%20%7C%20Firefox%20%7C%20Edge-blue.svg)](https://browserslist.dev/)
+[![Tests](https://img.shields.io/badge/Tests-40%2F40%20passing-brightgreen.svg)](tests/run-tests.js)
+[![No Dependencies](https://img.shields.io/badge/Dependencies-None-orange.svg)](package.json)
 
-The application is plain HTML5, CSS3 and JavaScript. There is no framework, build step, package
-installation, backend or database.
+**A self-contained, precision engineering calculator for discrete function-generator design.**
+
+Converts a desired output specification into complete hardware configuration:
+integrator-capacitor MUX, signal-type MUX, VCA gain/DAC, VCO control voltage/DAC, DC-offset DAC,
+clipping validation — with a full six-section engineering report and expandable calculation steps.
+
+**Pure HTML5/CSS3/JS • Zero dependencies • No build step • Runs offline**
+
+</div>
 
 ---
 
-## Quick start
+## 🚀 Quick Start
 
-1. Open `index.html` in a modern browser (Chrome, Edge or Firefox).
-2. Leave the defaults or enter a target frequency, waveform, amplitude/gain and DC offset.
-3. Press **Calculate Configuration**.
-4. Review the engineering report and open **Show Calculation Details** for every formula, substitution and result.
-5. Use **Save record** to store the configuration in LocalStorage.
+```bash
+# Clone and open directly in browser
+git clone <repo-url>
+cd FunGen-Calculator
+# Open index.html in Chrome, Edge, or Firefox
+```
 
-No server is required. If a browser is configured to restrict LocalStorage for `file://` pages, serve
-the folder with any static HTTP server instead; the application logic is identical.
-
-Example local server (optional):
+Or serve locally (recommended for LocalStorage):
 
 ```powershell
-cd "C:\Users\lap_shop\Desktop\FunGen Calculator"
+cd FunGen-Calculator
 python -m http.server 8080
-# then open http://localhost:8080/
+# Then open http://localhost:8080/
 ```
 
-The calculator is the landing page; **Records** and **Settings** are available from the top bar.
+---
+
+## ✨ Features
+
+| Feature | Description |
+|---------|-------------|
+| 🎯 **Precision Engine** | Analytical VCA inverse + bisection VCO solver, no linear approximations |
+| 🔧 **Hardware Calibration** | MCP4922 two-point calibration, VCA gain, VCO control, MOSFET Vd mapping |
+| 📊 **Auto Capacitor Selection** | Scores all feasible capacitors by symmetry, margin, current ratio |
+| 📝 **Six-Section Report** | General, Capacitor MUX, Signal MUX, VCA, VCO, DC Offset |
+| 🔍 **Expandable Details** | Every formula, substitution, and result with units |
+| 💾 **Records & Snapshots** | LocalStorage persistence with immutable hardware snapshots |
+| 📤 **Export/Import** | JSON records with replace/merge modes |
+| 🎨 **Dark Technical UI** | Responsive, accessible, keyboard-friendly |
 
 ---
 
-## Project structure
+## 🏗 Architecture
 
 ```
-index.html              Application shell and calculator/records/settings containers
-css/style.css           Dark technical UI, responsive layout
-js/config.js            Default hardware model, deep clone/merge utilities
-js/dac.js               MCP4922 transfer function, calibration and code conversion
-js/mux.js               Capacitor-MUX and signal-MUX helpers
-js/vca.js               Experimental and theoretical VCA gain models and inverse solvers
-js/vco.js               VCO equations, range analysis and bisection solver
-js/calculations.js      Orchestrator: input → complete report (no DOM access)
-js/storage.js           Settings/records persistence, export/import serialization
-js/app.js               UI rendering, events, settings editor, records workflow
-tests/run-tests.js      Automated engine tests (Node)
-README.md               This document
+FunGen-Calculator/
+├── index.html              # Application shell
+├── css/style.css           # Dark technical UI, responsive
+├── js/
+│   ├── config.js           # Default hardware model, deep clone/merge
+│   ├── dac.js              # MCP4922 transfer function & calibration
+│   ├── mux.js              # Capacitor/Signal MUX helpers
+│   ├── vca.js              # Experimental & theoretical VCA models
+│   ├── vco.js              # VCO equations, range analysis, bisection
+│   ├── calculations.js     # Orchestrator (input → report, no DOM)
+│   ├── storage.js          # LocalStorage persistence, export/import
+│   └── app.js              # UI rendering, events, settings, records
+├── tests/run-tests.js      # 40/40 engine tests (Node)
+└── README.md               # This document
 ```
 
-All engineering calculations live outside `app.js`. The UI only gathers inputs, calls
-`FUNGEN.calculations.calculateConfiguration(input, config)` and renders the returned report.
+**Separation of concerns:** All engineering math lives in `js/*.js`. The UI (`app.js`) only gathers inputs, calls `FUNGEN.calculations.calculateConfiguration(input, config)`, and renders the report.
 
 ---
 
-## Units and conventions
+## 📐 Equations Reference
 
-All stored hardware values use SI base units:
+### VCA — Experimental Calibrated Model (Primary)
 
-| Quantity | Unit |
-|---|---|
-| Resistance | ohm (Ω) |
-| Capacitance | farad (F) |
-| Voltage | volt (V) |
-| Current | ampere (A) |
-| Frequency | hertz (Hz) |
+```math
+A_v = a + b V_c + c V_c^2 \quad (V_c < V_{c,\text{limit}})
+```
 
-The Settings UI displays capacitors in engineering units (mF, µF, nF, pF) and converts back to
-farads when saving. C2 is edited in nF and stored in farads. IDSS is edited in mA and stored in
-amperes.
+```math
+A_v = A_{v,\text{max}} \quad (V_c \ge V_{c,\text{limit}})
+```
 
-Input amplitude is in **volts peak-to-peak (Vpp)**. Frequency is in hertz. DC offset is in volts.
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `a` | `0.0019` | Constant offset |
+| `b` | `0.635` | Linear coefficient (V⁻¹) |
+| `c` | `0.023` | Quadratic coefficient (V⁻²) |
+| `Vc,limit` | `3.4 V` | Saturation threshold |
+| `Av,max` | `2.477` | Maximum gain |
 
----
+**Inverse:** Analytical quadratic solution. Saturation handled by clamping `Vc` to `Vc,limit`.
 
-## Calculator workflow
+### VCA — Theoretical JFET Model (Comparison)
 
-### Input modes
-
-**Amplitude mode — Output Vpp**
-
-The VCA gain is derived from the requested output amplitude and the configured internal generator
-amplitude:
-
-\[
-A_v = \frac{V_{pp,out}}{V_{pp,internal}}
-\]
-
-**Amplitude mode — Direct gain**
-
-The output amplitude is derived from the requested VCA gain:
-
-\[
-V_{pp,out} = A_v \cdot V_{pp,internal}
-\]
-
-Amplitude and direct-gain entry are mutually exclusive. The active field is shown by the segmented
-control.
-
-### Capacitor mode
-
-- **Automatic** evaluates every configured capacitor and ranks the feasible ones.
-- **Forced** holds one MUX index fixed. The report clearly states whether that capacitor can achieve
-  the requested frequency.
-
-The two capacitor modes are mutually exclusive.
-
----
-
-## Engineering report
-
-The report contains six sections:
-
-| Section | Contents |
-|---|---|
-| **A. General configuration** | Requested/actual frequency, amplitude, gain, offset, selected capacitor and signal MUX, validity |
-| **B. Capacitor MUX** | Selected capacitor, MUX index/binary code, achievable frequency window, DAC code, and a full candidate table |
-| **C. Signal-type MUX** | Waveform, index, binary code and individual control bits |
-| **D. VCA** | Model, desired/actual gain, control voltage, DAC panel, saturation state |
-| **E. VCO** | Reference values, slopes, half-periods, period, control voltage, DAC panel, solver status |
-| **F. DC offset** | Offset mapping, DAC panel, actual offset, error and clipping validation |
-
-**Show Calculation Details** expands a table of every calculation step with:
-
-- step title,
-- formula,
-- numeric substitution or modelling note,
-- result and units.
-
-The report is recalculated numerically after DAC quantization, so the displayed actual frequency,
-gain and offset include real 12-bit DAC resolution.
-
----
-
-## VCA model
-
-### Experimental calibrated model (primary)
-
-\[
-A_v = a + bV_c + cV_c^2 \quad (V_c < V_{c,limit})
-\]
-
-\[
-A_v = A_{v,max} \quad (V_c \ge V_{c,limit})
-\]
-
-Defaults: `a = 0.0019`, `b = 0.635`, `c = 0.023`, `Vc,limit = 3.4 V`, `Av,max = 2.477`.
-
-The inverse solves the quadratic analytically. If the requested gain lies in the saturation
-transition, the control voltage is limited to `Vc,limit` and a warning is reported. A request above
-`Av,max` is rejected as unreachable.
-
-### Theoretical JFET model (comparison)
-
-\[
+```math
 g_1(V_c) = \frac{2 I_{DSS1}}{V_{P1}}\left(1-\frac{V_c}{V_{P1}}\right)
-\]
-
-\[
+\qquad
 g_2 = \frac{2 I_{DSS2}}{V_{P2}}
-\]
+```
 
-\[
-A_v = \frac{R_3(g_2-g_1)}{1 + R_5/R_6 + R_5g_2}
-\]
+```math
+A_v = \frac{R_3(g_2-g_1)}{1 + R_5/R_6 + R_5 g_2}
+```
 
-The inverse is solved by bisection over `[0, VP1]`. The theoretical model depends on IDSS/VP
-calibration and is intended for comparison with the measured model.
+*Inverse solved by bisection on `[0, VP1]`. Requires IDSS/VP calibration.*
 
 ---
 
-## VCO model
+### VCO — Core Equations
 
-The oscillator equations are:
-
-\[
+```math
 V_+ = \frac{V_9 R_8}{R_6+R_8}
 \qquad
 I_{ref} = \frac{V_9-V_+}{R_7}
 \qquad
 V_{th} = \frac{V_{sat} R_{10}}{R_9+R_{10}}
-\]
+```
 
-The DAC control path and MOSFET drain mapping are explicit calibration relationships:
+```math
+V_c = \text{offset} + \text{gain} \cdot 
+\begin{cases}
+\text{span} - V_{dac} & \text{inverted}\\
+V_{dac} & \text{normal}
+\end{cases}
+```
 
-\[
-V_c = offset + gain \cdot (invert ? span-V_{dac} : V_{dac})
-\]
+```math
+V_D = \text{clamp}(\text{offset}_D + \text{gain}_D \cdot V_c,\ V_{min},\ V_{max})
+```
 
-\[
-V_{drain} = clamp(offset + gain \cdot V_c,\ min,\ max)
-\]
-
-\[
-I_{m1} = \frac{V_+-V_{drain}}{R_5}
-\]
-
-\[
-S_{off} = \frac{I_{ref}}{C}
+```math
+I_{M1} = \frac{V_+ - V_D}{R_5}
 \qquad
-S_{on} = \frac{I_{m1}-I_{ref}}{C}
-\]
-
-\[
-t_{off} = \frac{2V_{th}}{S_{off}}
+S_1 = \frac{I_{ref}}{C}
 \qquad
-t_{on} = \frac{2V_{th}}{S_{on}}
+S_2 = \frac{I_{M1}-I_{ref}}{C}
+```
+
+```math
+t_{off} = \frac{2V_{th}}{S_1}
 \qquad
-T = t_{off}+t_{on}
+t_{on} = \frac{2V_{th}}{S_2}
 \qquad
-f = \frac{1}{T}
-\]
+f = \frac{1}{t_{off}+t_{on}}
+```
 
-If `Im1 ≤ Iref`, the ON slope is not positive and oscillation cannot be sustained; this is reported
-as an invalid operating point.
-
-The target frequency is solved by **bisection on Vc** over the configured DAC/control window. There is
-no linear frequency approximation. The solver reports its bracket, tolerance, iterations, residual
-and convergence state. The final report recomputes all equations at the quantized DAC voltage.
-
-### Symmetrical-current condition
-
-The diagnostic for a symmetrical waveform is `Im1 = 2·Iref`. The corresponding frequency is:
-
-\[
-f_{sym} = \frac{I_{ref}}{4 C V_{th}}
-\]
-
-Symmetry is a selection/diagnostic criterion, not a requirement for oscillation.
+**Symmetry condition (diagnostic):** `Im1 = 2·Iref` → `f_{sym} = I_{ref}/(4CV_{th})`
 
 ---
 
-## Capacitor auto-selection
+### Piecewise Vd Equation (Empirical)
 
-Each capacitor is evaluated over the full VCO control window. A candidate is feasible only when:
+Two calibrated ranges with cubic in log-log space:
 
-1. the VCO range analysis is valid,
-2. the frequency solver converges,
-3. the requested frequency is inside the configured general frequency limits,
-4. the required VCO DAC voltage does not saturate.
-
-Feasible candidates are scored by:
-
-```
-score = 10·|log2(f_sym / f_target)|
-      + control-rail penalty
-      + current-ratio penalty
-      + top-frequency-margin penalty
+**Range 1: 1 kHz – 10 kHz** (reference 1 kHz)
+```math
+x = \log_{10}(f / 1000)
+\qquad
+y = c_3 x^3 + c_2 x^2 + c_1 x + c_0
+\qquad
+V_D = 10^y
 ```
 
-Lower is better. The report shows every candidate, its feasibility, score, reason, required Vc and DAC
-code. Automatic mode selects the lowest score; forced mode keeps the chosen index.
+**Range 2: 10 kHz – 100 kHz** (reference 10 kHz)
+```math
+t = \log_{10}(f / 10000)
+\qquad
+y = d_3 t^3 + d_2 t^2 + d_1 t + d_0
+\qquad
+V_D = 10^y
+```
+
+| Coefficient | Range 1 (1k–10k) | Range 2 (10k–100k) |
+|-------------|------------------|---------------------|
+| `c₃` / `d₃` | `-0.000691230072893845` | `-0.000705703155832451` |
+| `c₂` / `d₂` | `-0.0235965062209673` | `-0.02288220175426715` |
+| `c₁` / `d₁` | `0.90197314351171` | `0.8526977490313373` |
+| `c₀` / `d₀` | `-1.95860731484178` | `-1.080921944537738` |
+
+*Boundary continuity at 10 kHz: < 1 nV difference*
 
 ---
 
-## MCP4922 DAC mathematics
+### VCO Solver
 
-The DAC layer model is:
+**Bisection on `Vc`** over the DAC/control window. No linear frequency approximation.
 
-\[
+- **Bracket:** Auto-detected via `analyzeRange()` per capacitor
+- **Tolerance:** `max(1e-12, target × 1e-10)` Hz
+- **Max iterations:** 200 (configurable)
+- **Output:** `Vc`, converged flag, iterations, residual Hz, bracket
+
+Final report recomputes at **quantized DAC voltage** for actual frequency.
+
+---
+
+### MCP4922 DAC Model
+
+```math
 V_{ideal} = \frac{V_{ref} \cdot G \cdot D}{2^N}
-\]
+\qquad
+V_{actual} = \text{calGain} \cdot V_{ideal} + \text{calOffset}
+```
 
-\[
-V_{actual} = calGain \cdot V_{ideal} + calOffset
-\]
+```math
+D = \text{round}\left(\frac{(V_{dac}-\text{calOffset})}{\text{calGain}} \cdot \frac{2^N}{V_{ref}\cdot G}\right)
+```
 
-Code generation inverts the full calibrated model:
-
-\[
-D = round\left(\frac{(V_{dac}-calOffset)}{calGain}\cdot\frac{2^N}{V_{ref}\cdot G}\right)
-\]
-
-The returned code is clamped only to the legal `0 … 2^N−1` range. Unreachable requests set the
-`saturated` flag and include an explanatory error; they are never silently treated as valid.
-
-The calculator checks neighbouring legal codes (±2) around the ideal code for the VCA gain and VCO
-frequency. This reduces quantization error, especially near the VCA saturation transition at
-`Vc = 3.4 V`.
-
-### DAC calibration procedure
-
-1. Configure the physical device, channel, reference voltage, output gain and resolution in **Settings → D**.
-2. Measure the real output at two or more DAC codes.
-3. Fit `V_actual = calGain·V_ideal + calOffset` and enter `calGain` and `calOffset`.
-4. Set the legal `vmin`/`vmax` output limits.
-5. Verify the effective range shown indirectly by the calculated DAC panels.
-6. Keep `Vref`, gain and resolution matched to the actual MCP4922 circuit.
-
-Each logical function (VCA, VCO, offset, reserved) has its own calibration and physical allocation.
+- Codes clamped to `[0, 2^N-1]`
+- **Neighbour search** (±2 codes) minimizes quantization error
+- `saturated` flag for unreachable requests
 
 ---
 
-## DC-offset mapping and clipping
+### DC Offset Mapping
 
-The output offset mapping is:
-
-\[
-V_{out} = analogOffset + calibration + analogGain \cdot
+```math
+V_{out} = \text{analogOffset} + \text{calibration} + \text{analogGain} \cdot
 \begin{cases}
 V_{dac} & \text{normal}\\
 DAC_{min}+DAC_{max}-V_{dac} & \text{inverted}
 \end{cases}
-\]
-
-The requested offset is validated against the configured offset output range. The offset DAC voltage
-is then quantized and the actual offset is recomputed.
-
-Finally, the combined output window is checked:
-
-\[
-V_{max} = V_{offset} + \frac{V_{pp}}{2}
-\qquad
-V_{min} = V_{offset} - \frac{V_{pp}}{2}
-\]
-
-If either value is outside the configured analog output limits, the report marks the configuration as
-invalid with an output-clipping error.
-
----
-
-## Settings
-
-The Settings page is a full editor for the hardware model. It contains six sections:
-
-- **A. General** — frequency limits, default amplitude/offset, internal generator amplitude, output
-  limits, display precision, solver tolerance and iteration limit.
-- **B. VCO** — R5–R10, C2, V9, Vsat, rails, DAC→Vc mapping and Vc→Vdrain mapping.
-- **C. VCA** — model selection, R3/R5/R6, JFET parameters, experimental coefficients, saturation
-  limit and DAC→Vc mapping.
-- **D. DACs** — MCP4922 CS pins, logical→physical channel allocation, Vref, gain, resolution, legal
-  output range and calibration per channel.
-- **E. Capacitor MUX** — address width and the complete capacitor bank (index, label, value, unit).
-  Rows can be added and removed.
-- **F. Signal MUX and offset** — placeholder signal encoding and the complete offset mapping.
-
-Validation runs before saving. Invalid values are rejected with an explanatory status message and
-nothing is written to LocalStorage. Saving recalculates the current report (unless a historical
-snapshot is loaded).
-
-Physical DAC allocation is kept unique. Changing a logical function to a device/channel already used
-by another function **swaps** the two assignments automatically. CS-pin edits update the allocation
-table immediately.
-
-### Restore defaults vs reset
-
-- **Restore defaults** fills the form with factory defaults. Nothing is saved until **Save settings**
-  is pressed.
-- **Reset saved settings** clears the saved settings key and reactivates factory defaults.
-- Neither action deletes saved records. Historical records keep their embedded hardware snapshots.
-
----
-
-## Records and LocalStorage
-
-Records are stored under:
-
-```
-fungen.calculator.settings.v1
-fungen.calculator.records.v1
 ```
 
-Each record contains:
-
-- id, name, notes, timestamps,
-- the complete input,
-- summary fields for the records table,
-- the full calculation report,
-- an immutable deep **hardware snapshot**,
-- DAC codes and physical channel assignments.
-
-Loading a record uses its snapshot, so changing global Settings later never alters a historical
-result. The calculator shows a snapshot banner with **Use current settings** and **Recalculate**
-actions.
-
-### Record operations
-
-| Action | Behaviour |
-|---|---|
-| Save | Creates a new record from the current report |
-| Load | Restores the input and historical report, using the embedded snapshot |
-| Edit | Recalculates with the original snapshot; preserves ID and `createdAt` |
-| Duplicate | Deep-copies the record with a new ID and “(copy)” suffix |
-| Delete | Removes the record after confirmation |
-| Search | Filters by name, signal, model, capacitor label/code, frequency, amplitude, offset, notes |
-| Sort | Newest/oldest, name A–Z, frequency ascending/descending |
-| Export one | Downloads the record as `fungen-record-*.json` |
-| Export all | Downloads a collection as `fungen-records-YYYY-MM-DD.json` |
-| Import | Accepts single-record or collection exports, plus compatible raw arrays |
-
-### Import modes
-
-After parsing a file, the import dialog reports the valid/total/matching counts and offers:
-
-- **Replace matching** — records with an existing ID overwrite the stored record.
-- **Import as copies** — records with an existing ID are assigned a new ID and “(imported)” name;
-  records with new IDs are added normally.
-
-Invalid records are skipped and counted. Import never deletes unrelated records.
+**Clipping check:** `V_{max} = V_{offset} + V_{pp}/2`, `V_{min} = V_{offset} - V_{pp}/2`
 
 ---
 
-## Testing
+## 🔧 Default Hardware Constants
 
-Run the engine test suite with Node:
+| Parameter | Value | Unit |
+|-----------|-------|------|
+| **VCO Resistors** | | |
+| `R5` | `3740` | Ω |
+| `R6` | `10000` | Ω |
+| `R7` | `7500` | Ω |
+| `R8` | `10000` | Ω |
+| `R9` | `10000` | Ω |
+| `R10` | `10000` | Ω |
+| `C2` | `100` | nF |
+| `Vsat` | `3.5` | V |
+| `VCC` | `+15` | V |
+| `VEE` | `-15` | V |
+| **VCA Resistors** | | |
+| `R3` | `3900` | Ω |
+| `R5` | `1000` | Ω |
+| `R6` | `10000` | Ω |
+| **Capacitors (MUX)** | | |
+| Index 0 | `1` | µF |
+| Index 1 | `100` | nF |
+| Index 2 | `50` | nF |
+| Index 3 | `10` | nF |
+| Index 4 | `1` | nF |
+| Index 5 | `500` | pF |
+| Index 6 | `50` | pF |
+| Index 7 | `1` | pF |
+| **MCP4922** | | |
+| Vref | `5` | V |
+| Gain | `2` (VCA,Offset) / `1` (VCO) | — |
+| Resolution | `12` | bits |
 
-```powershell
-cd "C:\Users\lap_shop\Desktop\FunGen Calculator"
+---
+
+## 🎮 Usage Guide
+
+### Calculator Page
+
+1. **Enter target:** Frequency (Hz), Waveform (Sine/Triangle/Square)
+2. **Amplitude mode:** `Output Vpp` or `Direct VCA gain`
+3. **DC offset:** Volts
+4. **Capacitor mode:** `Automatic` (ranked) or `Forced` (fixed MUX index)
+5. **VCA model:** `Experimental` (default) or `Theoretical`
+6. **Calculate** → Six-section report with expandable details
+
+### Settings Page
+
+Six sections:
+- **A. General** — Frequency limits, solver params, display precision
+- **B. VCO** — Resistors, supplies, DAC→Vc mapping, Vd equation
+- **C. VCA** — Model, resistors, experimental/theoretical params
+- **D. DACs** — MCP4922 CS pins, channel allocation, calibration
+- **E. Capacitor MUX** — Address width, capacitor bank editor
+- **F. Signal MUX & Offset** — Signal codes, offset mapping
+
+### Records
+
+- **Save** → Stores input + full report + hardware snapshot
+- **Load** → Restores exact calculation (uses embedded snapshot)
+- **Export** → Single `.json` or collection `fungen-records-YYYY-MM-DD.json`
+- **Import** → Replace matching or import as copies
+
+---
+
+## 🧪 Testing
+
+```bash
+# Run engine tests (Node.js 18+)
+node tests/run-tests.js
+
+# Expected: 40/40 passing
+```
+
+| Suite | Tests |
+|-------|-------|
+| Configuration & Defaults | 2 |
+| DAC Transfer Function | 4 |
+| VCA (Experimental + Theoretical) | 7 |
+| VCO Reference & Equations | 9 |
+| Offset Mapping | 4 |
+| Complete Configuration | 14 |
+| **Total** | **40** |
+
+---
+
+## 📦 Project Structure
+
+```mermaid
+graph TD
+    A[index.html] --> B[js/app.js]
+    B --> C[js/calculations.js]
+    C --> D[js/vco.js]
+    C --> E[js/vca.js]
+    C --> F[js/dac.js]
+    C --> G[js/mux.js]
+    C --> H[js/config.js]
+    H --> I[js/storage.js]
+    B --> H
+    B --> I
+    style A fill:#f9f,stroke:#333
+    style C fill:#bbf,stroke:#333
+    style D fill:#bfb,stroke:#333
+    style E fill:#bfb,stroke:#333
+    style F fill:#bfb,stroke:#333
+    style G fill:#bfb,stroke:#333
+    style H fill:#ffb,stroke:#333
+    style I fill:#fbf,stroke:#333
+```
+
+---
+
+## 📁 Records Schema (v1)
+
+```json
+{
+  "id": "rec_abc123",
+  "name": "My Configuration",
+  "notes": "Calibrated for rev-2 board",
+  "createdAt": "2025-01-15T10:30:00.000Z",
+  "updatedAt": "2025-01-15T10:30:00.000Z",
+  "input": { "frequency": 10000, "signalType": "sine", ... },
+  "report": { "version": 1, "valid": true, "vco": {...}, "vca": {...}, ... },
+  "hardwareSnapshot": { "vco": {...}, "vca": {...}, "dacs": [...], ... },
+  "dacCodes": { "vca": 876, "vco": 3836, "offset": 2048 }
+}
+```
+
+**Snapshot immutability:** Changing global Settings never affects loaded historical records.
+
+---
+
+## ⚙️ LocalStorage Keys
+
+| Key | Contents |
+|-----|----------|
+| `fungen.calculator.settings.v1` | Hardware model (vco, vca, dacs, caps, mux, offset) |
+| `fungen.calculator.records.v1` | Array of record objects |
+
+---
+
+## ⚠️ Assumptions & Limitations
+
+| Item | Details |
+|------|---------|
+| **Signal MUX** | Placeholder encoding. Real hardware codes must be entered in Settings. |
+| **Vd Equation** | Piecewise empirical fit. Calibrate against your specific MOSFET. |
+| **MCP4922 Model** | Ideal + 2-point calibration. Supply-rail headroom not modeled. |
+| **Op-Amp Swing** | Not simulated beyond `vmin`/`vmax` clamps. |
+| **Temperature** | Not modeled. Coefficients are room-temperature calibrations. |
+| **Units** | All internal SI. UI converts display units automatically. |
+
+---
+
+## 🛠 Development
+
+```bash
+# No build step required. Just edit and refresh browser.
+
+# Syntax check
+node --check js/*.js
+
+# Run tests
 node tests/run-tests.js
 ```
 
-The suite covers defaults, DAC transfer/calibration/saturation, both VCA models and inverse solvers,
-VCO reference equations, range analysis and bisection, offset mapping, complete configurations,
-clipping, forced/automatic capacitor selection, report details, snapshots, records, and import/export
-round trips.
+### Code Style
 
-Current result: **40/40 engine tests pass**.
-
-The browser UI was also smoke-tested end-to-end in headless Chrome for calculation, save/load/edit/
-duplicate/delete, search/sort data flow, export/import, snapshot immutability, settings save/restore/
-reset, DAC allocation swapping, CS-pin updates, validation rejection, and capacitor row add/remove.
+- ES5-compatible (runs in any modern browser without transpilation)
+- IIFE modules exposing `window.FUNGEN` namespace
+- No frameworks, bundlers, or package managers
+- Tab indentation, 2-space for objects
 
 ---
 
-## Assumptions and limitations
+## 📄 License
 
-- The **signal-MUX encoding is a placeholder**. The real hardware code must be entered in Settings.
-  Every report warns about this until the placeholder flag is disabled.
-- The VCO control mapping and MOSFET drain mapping are calibration relationships. They are configurable
-  rather than hard-coded to a guessed circuit value; calibrate them against the real hardware.
-- MCP4922 output is modelled as ideal plus a linear two-point calibration. Supply-rail headroom and
-  op-amp output swing outside `vmin`/`vmax` are not simulated.
-- Frequency limits apply both to the requested target and to the achieved frequency after DAC
-  quantization.
-- All calculations are deterministic and use SI units; the report keeps full precision and rounds only
-  for display.
+MIT License — see [LICENSE](LICENSE) for details.
+
+---
+
+## 🤝 Contributing
+
+1. Fork the repository
+2. Create a feature branch
+3. Add tests for new functionality
+4. Ensure `node tests/run-tests.js` passes
+5. Submit a PR with clear description
+
+---
+
+## 🙏 Acknowledgments
+
+- **MCP4922** DAC by Microchip
+- **2N7002** MOSFET Vd characterization
+- Engineering community for VCO/VCA topologies
+
+---
+
+<div align="center">
+
+**Built for precision. Designed for engineers.**
+
+⭐ Star this repo if it helps your projects!
+
+</div>

@@ -567,10 +567,30 @@
     /* E. VCO */
     var d = vco.actualDerived || vco.derived || {};
     var vdObj = (reportConfig.vco && reportConfig.vco.vd && typeof reportConfig.vco.vd === 'object') ? reportConfig.vco.vd : {};
+    var isPiecewise = vdObj.mode === 'piecewise' && Array.isArray(vdObj.ranges);
     var vdCoeff = (vdObj.coefficient !== undefined) ? Number(vdObj.coefficient) : 3.0853e-5;
     var vdExp = (vdObj.exponent !== undefined) ? Number(vdObj.exponent) : 0.8534;
+    var solverCfg = vdObj.solver || {};
     var freqErrorHz = (isNum(vco.actualFrequency) && isNum(vco.targetFrequency)) ? (vco.actualFrequency - vco.targetFrequency) : NaN;
     var freqErrorPct = (isNum(freqErrorHz) && vco.targetFrequency !== 0) ? (freqErrorHz / vco.targetFrequency * 100) : NaN;
+
+    // Piecewise equation display values
+    var piecewiseRange = null;
+    var piecewiseX = null;
+    var piecewiseY = null;
+    var piecewiseVd = null;
+    if (isPiecewise) {
+      var f = vco.targetFrequency;
+      var range = vdObj.ranges.find(function (r) { return f >= r.fMinHz && f <= r.fMaxHz; }) || vdObj.ranges[0];
+      piecewiseRange = range;
+      var ref = range.referenceHz || 1000;
+      var c = range.coeffs || {};
+      piecewiseX = Math.log10(f / ref);
+      var x2 = piecewiseX * piecewiseX;
+      var x3 = x2 * piecewiseX;
+      piecewiseY = (c.c3 || 0) * x3 + (c.c2 || 0) * x2 + (c.c1 || 0) * piecewiseX + (c.c0 || 0);
+      piecewiseVd = Math.pow(10, piecewiseY);
+    }
     html += sectionHtml('E', 'VCO',
       '<div class="subheading">VCO diagnostic panel</div>' +
       '<div class="table-scroll"><table class="data-table"><thead><tr><th>Parameter</th><th>Value</th></tr></thead><tbody>' +
@@ -578,7 +598,7 @@
         '<tr><td>Selected capacitor</td><td class="mono">' + esc(vco.capacitorLabel || '-') + ' (MUX ' + esc(vco.capacitorIndex === null ? '-' : vco.capacitorIndex) + ', ' + (sel ? esc(fmtCap(sel.capacitance)) : '-') + ')</td></tr>' +
         '<tr><td>Vc (solver result)</td><td class="mono">' + esc(fmt(vco.requiredControlVoltage, 8)) + ' V</td></tr>' +
         '<tr><td>V+</td><td class="mono">' + esc(fmt(d.vPlus, 8)) + ' V</td></tr>' +
-        '<tr><td>Vd (freq-dependent)</td><td class="mono">' + esc(fmt(d.vd, 8)) + ' V</td></tr>' +
+        '<tr><td>Vd</td><td class="mono">' + esc(fmt(d.vd, 8)) + ' V</td></tr>' +
         '<tr><td>IREF</td><td class="mono">' + esc(isNum(d.iRef) ? d.iRef.toExponential(8) : '-') + ' A</td></tr>' +
         '<tr><td>IM1</td><td class="mono">' + esc(isNum(d.im1) ? d.im1.toExponential(8) : '-') + ' A</td></tr>' +
         '<tr><td>VTH</td><td class="mono">' + esc(fmt(d.vth, 8)) + ' V</td></tr>' +
@@ -594,8 +614,14 @@
         kv('Solver status', vco.solver ? (vco.solver.converged ? 'Converged in ' + vco.solver.iterations + ' iterations' : 'Not converged') : '-',
           vco.solver && vco.solver.converged ? 'good' : 'bad') +
         kv('Symmetry condition', d ? 'Im1/Iref = ' + fmt(d.currentRatio, 6) + (d.symmetrical ? ' (sym.)' : ' (asym.)') : '-') +
-        kv('Vd (freq-dependent)', fmt(d.vd, 6) + ' V') +
-        kv('Vd equation', vdCoeff.toExponential(6) + ' * f^' + vdExp.toFixed(4)) +
+        kv('Vd mode', isPiecewise ? 'Piecewise empirical' : 'Power law (legacy)') +
+        (isPiecewise
+          ? kv('Vd range', piecewiseRange ? (piecewiseRange.fMinHz + '–' + piecewiseRange.fMaxHz + ' Hz') : '-') +
+            kv('Reference frequency', piecewiseRange ? (piecewiseRange.referenceHz + ' Hz') : '-') +
+            kv('x = log10(f/f_ref)', isNum(piecewiseX) ? piecewiseX.toFixed(6) : '-') +
+            kv('y = c3·x³ + c2·x² + c1·x + c0', isNum(piecewiseY) ? piecewiseY.toFixed(6) : '-') +
+            kv('Vd = 10^y', isNum(piecewiseVd) ? fmt(piecewiseVd, 8) + ' V' : '-')
+          : kv('Vd equation', vdCoeff.toExponential(6) + ' * f^' + vdExp.toFixed(4))) +
         kv('Discharge time t_off', d ? fmt(d.tDischarge, 10) + ' s' : '-') +
         kv('Charge time t_on', d ? fmt(d.tCharge, 10) + ' s' : '-') +
         kv('Oscillation period', d ? fmt(d.period, 10) + ' s' : '-') +
@@ -1174,7 +1200,36 @@
         settingsField('Mapping span', 'vco.control.span', vco.control.span, 'V') +
         settingsField('Vc min clamp', 'vco.control.min', vco.control.min, 'V') +
         settingsField('Vc max clamp', 'vco.control.max', vco.control.max, 'V') +
-        settingsToggle('Invert DAC before mapping', 'vco.control.invert', !!vco.control.invert) +
+        settingsBool('Invert DAC before mapping', 'vco.control.invert', !!vco.control.invert) +
+      '</div>' +
+      '<div class="subheading">MOSFET drain voltage Vd (piecewise empirical equation)</div>' +
+      '<div class="settings-grid cols-4">' +
+        settingsSelect('Vd mode', 'vco.vd.mode', (vco.vd||{}).mode || 'piecewise', [
+          { value: 'piecewise', label: 'Piecewise empirical' },
+          { value: 'power_law', label: 'Power law (legacy)' }
+        ]) +
+      '</div>' +
+      '<div class="settings-grid cols-4" id="vd-piecewise-fields" style="display: ' + (((vco.vd||{}).mode || 'piecewise') === 'piecewise' ? 'grid' : 'none') + ';">' +
+        '<div class="settings-field" style="grid-column: 1 / -1;"><strong>Range 1: 1000–10000 Hz</strong> (x = log10(f/1000), y = c3·x³ + c2·x² + c1·x + c0, Vd = 10ʸ)</div>' +
+        settingsField('fMin (Hz)', 'vco.vd.ranges[0].fMinHz', (vco.vd||{}).ranges?.[0]?.fMinHz || 1000, 'Hz') +
+        settingsField('fMax (Hz)', 'vco.vd.ranges[0].fMaxHz', (vco.vd||{}).ranges?.[0]?.fMaxHz || 10000, 'Hz') +
+        settingsField('Reference (Hz)', 'vco.vd.ranges[0].referenceHz', (vco.vd||{}).ranges?.[0]?.referenceHz || 1000, 'Hz') +
+        settingsField('c3', 'vco.vd.ranges[0].coeffs.c3', (vco.vd||{}).ranges?.[0]?.coeffs?.c3 || -0.000691230072893845, '') +
+        settingsField('c2', 'vco.vd.ranges[0].coeffs.c2', (vco.vd||{}).ranges?.[0]?.coeffs?.c2 || -0.0235965062209673, '') +
+        settingsField('c1', 'vco.vd.ranges[0].coeffs.c1', (vco.vd||{}).ranges?.[0]?.coeffs?.c1 || 0.90197314351171, '') +
+        settingsField('c0', 'vco.vd.ranges[0].coeffs.c0', (vco.vd||{}).ranges?.[0]?.coeffs?.c0 || -1.95860731484178, '') +
+        '<div class="settings-field" style="grid-column: 1 / -1;"><strong>Range 2: 10000–100000 Hz</strong> (t = log10(f/10000), y = c3·t³ + c2·t² + c1·t + c0, Vd = 10ʸ)</div>' +
+        settingsField('fMin (Hz)', 'vco.vd.ranges[1].fMinHz', (vco.vd||{}).ranges?.[1]?.fMinHz || 10000, 'Hz') +
+        settingsField('fMax (Hz)', 'vco.vd.ranges[1].fMaxHz', (vco.vd||{}).ranges?.[1]?.fMaxHz || 100000, 'Hz') +
+        settingsField('Reference (Hz)', 'vco.vd.ranges[1].referenceHz', (vco.vd||{}).ranges?.[1]?.referenceHz || 10000, 'Hz') +
+        settingsField('c3', 'vco.vd.ranges[1].coeffs.c3', (vco.vd||{}).ranges?.[1]?.coeffs?.c3 || -0.000691230072893845, '') +
+        settingsField('c2', 'vco.vd.ranges[1].coeffs.c2', (vco.vd||{}).ranges?.[1]?.coeffs?.c2 || -0.0229052761480736, '') +
+        settingsField('c1', 'vco.vd.ranges[1].coeffs.c1', (vco.vd||{}).ranges?.[1]?.coeffs?.c1 || 0.852706440851094, '') +
+        settingsField('c0', 'vco.vd.ranges[1].coeffs.c0', (vco.vd||{}).ranges?.[1]?.coeffs?.c0 || -1.08092190762393, '') +
+      '</div>' +
+      '<div class="settings-grid cols-4" id="vd-power-law-fields" style="display: ' + (((vco.vd||{}).mode || 'piecewise') === 'power_law' ? 'grid' : 'none') + ';">' +
+        settingsField('Coefficient', 'vco.vd.coefficient', (vco.vd||{}).coefficient || 3.0853e-5, '') +
+        settingsField('Exponent', 'vco.vd.exponent', (vco.vd||{}).exponent || 0.8534, '') +
       '</div>' +
       '<div class="subheading">2N7002 MOSFET model (numerical operating point)</div>' +
       '<div class="settings-grid cols-4">' +
@@ -1186,7 +1241,7 @@
       '</div>' +
       '<p class="settings-note">Vc is the variable VCO control voltage (from the VCO DAC) and is calculated by the solver from the requested frequency. ' +
       'VCC/VEE are op-amp power supplies only. V+ = Vc*R8/(R6+R8), Iref = (Vc-V+)/R7, Vth = Vsat*R10/(R9+R10). ' +
-      '2N7002 operating point is solved numerically from I_M1=(V+ - VDS)/R5 and I_M1=I_D(VGS,VDS) (VGS = vgsOffset + vgsGain*Vc). ' +
+      'Vd is calculated from the piecewise empirical equation using the requested frequency. ' +
       'C is the selected integrator capacitor (not C2).</p>');
 
     /* C. VCA */
@@ -1343,6 +1398,14 @@
     el.settingsForm.onclick = onSettingsAction;
     el.settingsForm.onchange = function (event) {
       if (event.target && event.target.hasAttribute('data-alloc-select')) onAllocationChange(event);
+      // Toggle Vd mode fields visibility
+      if (event.target && event.target.getAttribute('data-path') === 'vco.vd.mode') {
+        var mode = event.target.value;
+        var piecewiseFields = val('vd-piecewise-fields');
+        var powerLawFields = val('vd-power-law-fields');
+        if (piecewiseFields) piecewiseFields.style.display = mode === 'piecewise' ? 'grid' : 'none';
+        if (powerLawFields) powerLawFields.style.display = mode === 'power_law' ? 'grid' : 'none';
+      }
     };
     el.settingsForm.oninput = function (event) {
       if (event.target && event.target.hasAttribute('data-device')) updateAllocationCsCells();
@@ -1572,9 +1635,38 @@
     positive('VCO C2', vco.c2);
     var vdObj = vco.vd || {};
     if (typeof vdObj === 'object') {
-      finite('VCO Vd coefficient', vdObj.coefficient);
-      finite('VCO Vd exponent', vdObj.exponent);
-      if (isNum(vdObj.coefficient) && vdObj.coefficient < 0) errors.push('VCO Vd coefficient must be >= 0.');
+      if (vdObj.mode === 'piecewise' && Array.isArray(vdObj.ranges)) {
+        vdObj.ranges.forEach(function (range, i) {
+          finite('VCO Vd range ' + (i+1) + ' fMin', range.fMinHz);
+          finite('VCO Vd range ' + (i+1) + ' fMax', range.fMaxHz);
+          finite('VCO Vd range ' + (i+1) + ' reference', range.referenceHz);
+          var c = range.coeffs || {};
+          finite('VCO Vd range ' + (i+1) + ' c3', c.c3);
+          finite('VCO Vd range ' + (i+1) + ' c2', c.c2);
+          finite('VCO Vd range ' + (i+1) + ' c1', c.c1);
+          finite('VCO Vd range ' + (i+1) + ' c0', c.c0);
+          if (isNum(range.fMinHz) && isNum(range.fMaxHz) && range.fMinHz >= range.fMaxHz) {
+            errors.push('VCO Vd range ' + (i+1) + ' fMin must be < fMax.');
+          }
+        });
+      } else if (vdObj.mode === 'inverse_numeric') {
+        var solver = vdObj.solver || {};
+        finite('VCO Vd solver frequency tolerance', solver.frequencyToleranceHz);
+        finite('VCO Vd solver voltage tolerance', solver.voltageToleranceV);
+        finite('VCO Vd solver max iterations', solver.maxIterations);
+        finite('VCO Vd solver min search V', solver.minSearchV);
+        finite('VCO Vd solver max search V', solver.maxSearchV);
+        if (isNum(solver.frequencyToleranceHz) && solver.frequencyToleranceHz <= 0) errors.push('VCO Vd solver frequency tolerance must be > 0.');
+        if (isNum(solver.voltageToleranceV) && solver.voltageToleranceV <= 0) errors.push('VCO Vd solver voltage tolerance must be > 0.');
+        if (isNum(solver.maxIterations) && (solver.maxIterations < 10 || solver.maxIterations > 1000)) errors.push('VCO Vd solver max iterations must be between 10 and 1000.');
+        if (isNum(solver.minSearchV) && solver.minSearchV < 0) errors.push('VCO Vd solver min search V must be >= 0.');
+        if (isNum(solver.maxSearchV) && solver.maxSearchV > 5) errors.push('VCO Vd solver max search V must be <= 5 V.');
+      } else {
+        // Legacy power-law mode
+        finite('VCO Vd coefficient', vdObj.coefficient);
+        finite('VCO Vd exponent', vdObj.exponent);
+        if (isNum(vdObj.coefficient) && vdObj.coefficient < 0) errors.push('VCO Vd coefficient must be >= 0.');
+      }
     } else {
       finite('VCO MOSFET Vd drop', vco.vd);
     }
