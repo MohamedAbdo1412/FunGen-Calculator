@@ -1,4 +1,4 @@
-/*
+﻿/*
  * FUNGEN engine test suite.
  *
  * Run with:  node tests/run-tests.js
@@ -20,7 +20,8 @@ const files = [
   'js/vca.js',
   'js/vco.js',
   'js/calculations.js',
-  'js/storage.js'
+  'js/storage.js',
+  'js/live-control.js'
 ];
 
 const memory = new Map();
@@ -43,7 +44,7 @@ const defaults = () => F.config.defaults();
 const approx = (actual, expected, tol, message) => {
   assert.ok(Number.isFinite(actual), (message || '') + ' expected finite, got ' + actual);
   assert.ok(Math.abs(actual - expected) <= tol,
-    (message || '') + ' expected ' + expected + ' ± ' + tol + ', got ' + actual);
+    (message || '') + ' expected ' + expected + ' Â± ' + tol + ', got ' + actual);
 };
 
 let passed = 0;
@@ -569,6 +570,202 @@ test('invalid import is rejected cleanly', () => {
 });
 
 /* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+section('Live Control protocol parser/adapter');
+
+test('parses READY and HELLO with ADC flag', () => {
+  const ready = F.liveControl.parseLine('READY,FUNGEN,1.0,ADC=0');
+  assert.strictEqual(ready.type, 'ready');
+  assert.strictEqual(ready.version, '1.0');
+  assert.strictEqual(ready.adcEnabled, false);
+  const hello = F.liveControl.parseLine('HELLO,FUNGEN,1.0,ADC=1');
+  assert.strictEqual(hello.type, 'hello');
+  assert.strictEqual(hello.version, '1.0');
+  assert.strictEqual(hello.adcEnabled, true);
+});
+
+test('parses valid 10-field STATE line', () => {
+  const s = F.liveControl.parseLine('STATE,10,20,30,3,2,33,-1,-1,-1');
+  assert.strictEqual(s.type, 'state');
+  assert.strictEqual(s.offsetPwm, 10);
+  assert.strictEqual(s.vcaPwm, 20);
+  assert.strictEqual(s.vcoPwm, 30);
+  assert.strictEqual(s.capIndex, 3);
+  assert.strictEqual(s.waveIndex, 2);
+  assert.strictEqual(s.buttonsMask, 33);
+  assert.strictEqual(s.offsetMv, -1);
+  assert.strictEqual(s.vcaMv, -1);
+  assert.strictEqual(s.vcoMv, -1);
+});
+
+test('STATE with ADC values parses mv fields', () => {
+  const s = F.liveControl.parseLine('STATE,255,128,0,6,0,0,1234,2345,3456');
+  assert.strictEqual(s.type, 'state');
+  assert.strictEqual(s.offsetMv, 1234);
+  assert.strictEqual(s.vcaMv, 2345);
+  assert.strictEqual(s.vcoMv, 3456);
+  assert.strictEqual(s.adcAvailable.offset, true);
+});
+
+test('rejects invalid STATE fields/ranges', () => {
+  const bad = [
+    'STATE,256,0,0,0,0,0,-1,-1,-1',
+    'STATE,0,0,0,7,0,0,-1,-1,-1',
+    'STATE,0,0,0,0,3,0,-1,-1,-1',
+    'STATE,0,0,0,0,0',
+    'STATE,0,0,0,0,0,0,-2,-1,-1'
+  ];
+  bad.forEach((line) => {
+    const msg = F.liveControl.parseLine(line);
+    assert.ok(!msg || msg.type !== 'state', 'should not parse as valid state: ' + line);
+  });
+});
+
+test('parses button events and pressed/released values', () => {
+  const names = ['RESET','UP','DOWN','LEFT','RIGHT','SELECT'];
+  names.forEach((name) => {
+    const p = F.liveControl.parseLine('EVENT,BUTTON,' + name + ',1');
+    const r = F.liveControl.parseLine('EVENT,BUTTON,' + name + ',0');
+    assert.strictEqual(p.type, 'button_event');
+    assert.strictEqual(p.name, name);
+    assert.strictEqual(p.pressed, true);
+    assert.strictEqual(r.pressed, false);
+  });
+  const bad = F.liveControl.parseLine('EVENT,BUTTON,NOPE,1');
+  assert.ok(!bad || bad.type !== 'button_event');
+});
+
+test('parses OK responses', () => {
+  const all = F.liveControl.parseLine('OK,SET,ALL,1,2,3');
+  assert.deepStrictEqual({type:all.type,subcommand:all.subcommand,offsetPwm:all.offsetPwm,vcaPwm:all.vcaPwm,vcoPwm:all.vcoPwm}, {type:'ok',subcommand:'ALL',offsetPwm:1,vcaPwm:2,vcoPwm:3});
+  const off = F.liveControl.parseLine('OK,SET,OFFSET,9');
+  assert.strictEqual(off.subcommand, 'OFFSET');
+  assert.strictEqual(off.pwm, 9);
+  const vca = F.liveControl.parseLine('OK,SET,VCA,10');
+  assert.strictEqual(vca.subcommand, 'VCA');
+  const vco = F.liveControl.parseLine('OK,SET,VCO,11');
+  assert.strictEqual(vco.subcommand, 'VCO');
+  const cap = F.liveControl.parseLine('OK,MUX,CAP,6');
+  assert.strictEqual(cap.subcommand, 'CAP');
+  assert.strictEqual(cap.index, 6);
+  const wave = F.liveControl.parseLine('OK,MUX,WAVE,2');
+  assert.strictEqual(wave.subcommand, 'WAVE');
+  assert.strictEqual(wave.index, 2);
+  const reset = F.liveControl.parseLine('OK,RESET');
+  assert.strictEqual(reset.command, 'RESET');
+});
+
+test('parses ERR and PONG', () => {
+  const err = F.liveControl.parseLine('ERR,PWM_RANGE_0_255');
+  assert.strictEqual(err.type, 'err');
+  assert.strictEqual(err.reason, 'PWM_RANGE_0_255');
+  const pong = F.liveControl.parseLine('PONG');
+  assert.strictEqual(pong.type, 'pong');
+});
+
+test('handles partial chunks and multiple lines in one chunk', () => {
+  const buf = F.liveControl.createLineBuffer();
+  let msgs = F.liveControl.pushChunk(buf, 'READY,FUNGEN,1.0,ADC=0\r\nSTA');
+  assert.strictEqual(msgs.length, 1);
+  assert.strictEqual(msgs[0].type, 'ready');
+  msgs = F.liveControl.pushChunk(buf, 'TE,1,2,3,4,2,0,-1,-1,-1\nPONG\n');
+  assert.strictEqual(msgs.length, 2);
+  assert.strictEqual(msgs[0].type, 'state');
+  assert.strictEqual(msgs[1].type, 'pong');
+});
+
+test('formats commands byte-for-byte with newline', () => {
+  assert.strictEqual(F.liveControl.formatCommand('HELLO?'), 'HELLO?\n');
+  assert.strictEqual(F.liveControl.formatCommand('GET'), 'GET\n');
+  assert.strictEqual(F.liveControl.formatCommand('PING'), 'PING\n');
+  assert.strictEqual(F.liveControl.formatCommand('RESET'), 'RESET\n');
+  assert.strictEqual(F.liveControl.formatCommand('SET_ALL', 0, 255, 128), 'SET,ALL,0,255,128\n');
+  assert.strictEqual(F.liveControl.formatCommand('SET_OFFSET', 9), 'SET,OFFSET,9\n');
+  assert.strictEqual(F.liveControl.formatCommand('SET_VCA', 10), 'SET,VCA,10\n');
+  assert.strictEqual(F.liveControl.formatCommand('SET_VCO', 11), 'SET,VCO,11\n');
+  assert.strictEqual(F.liveControl.formatCommand('MUX_CAP', 6), 'MUX,CAP,6\n');
+  assert.strictEqual(F.liveControl.formatCommand('MUX_WAVE', 2), 'MUX,WAVE,2\n');
+});
+
+test('rejects invalid PWM/mux command ranges', () => {
+  assert.throws(() => F.liveControl.formatCommand('SET_ALL', -1, 0, 0));
+  assert.throws(() => F.liveControl.formatCommand('SET_ALL', 256, 0, 0));
+  assert.throws(() => F.liveControl.formatCommand('MUX_CAP', 7));
+  assert.throws(() => F.liveControl.formatCommand('MUX_WAVE', 3));
+});
+
+test('voltageToPwm maps 0-5V to 0-255 and clamps', () => {
+  const a = F.liveControl.voltageToPwm(0, 0, 5);
+  const b = F.liveControl.voltageToPwm(5, 0, 5);
+  const c = F.liveControl.voltageToPwm(2.5, 0, 5);
+  assert.strictEqual(a.pwm, 0);
+  assert.strictEqual(b.pwm, 255);
+  assert.ok(Math.abs(c.pwm - 128) <= 1);
+  const over = F.liveControl.voltageToPwm(5.2, 0, 5);
+  assert.strictEqual(over.pwm, 255);
+  assert.strictEqual(over.valid, false);
+});
+
+test('maps calculator signal type to firmware waveform mux index', () => {
+  assert.strictEqual(F.liveControl.signalTypeToFirmwareWave('triangle'), 0);
+  assert.strictEqual(F.liveControl.signalTypeToFirmwareWave('square'), 1);
+  assert.strictEqual(F.liveControl.signalTypeToFirmwareWave('sine'), 2);
+  assert.strictEqual(F.liveControl.firmwareWaveToSignalType(0), 'triangle');
+  assert.strictEqual(F.liveControl.firmwareWaveToSignalType(1), 'square');
+  assert.strictEqual(F.liveControl.firmwareWaveToSignalType(2), 'sine');
+});
+
+test('reportToHardwareTargets uses calculator report voltages and command order', () => {
+  const cfg = defaults();
+  const report = F.calculations.calculateConfiguration({
+    name: 'Live test',
+    frequency: 1000,
+    signalType: 'sine',
+    amplitudeMode: 'amplitude',
+    amplitudeVpp: 4,
+    vcaGain: NaN,
+    dcOffset: 0,
+    capMode: 'auto',
+    forcedCapIndex: null,
+    vcaModel: 'experimental'
+  }, cfg);
+  const t = F.liveControl.reportToHardwareTargets(report, cfg);
+  assert.strictEqual(t.valid, true);
+  assert.strictEqual(t.waveIndex, 2); // sine
+  assert.strictEqual(t.capIndex, report.capacitor.selected.index);
+  // Compare PWM with direct voltage conversion from calculator report.
+  const expOffset = F.liveControl.voltageToPwm(report.offset.dac.requiredVoltage, cfg.dacs.offset.vmin, cfg.dacs.offset.vmax).pwm;
+  const expVca = F.liveControl.voltageToPwm(report.vca.dac.requiredVoltage, cfg.dacs.vca.vmin, cfg.dacs.vca.vmax).pwm;
+  const expVco = F.liveControl.voltageToPwm(report.vco.dac.requiredVoltage, cfg.dacs.vco.vmin, cfg.dacs.vco.vmax).pwm;
+  assert.strictEqual(t.offset.pwm, expOffset);
+  assert.strictEqual(t.vca.pwm, expVca);
+  assert.strictEqual(t.vco.pwm, expVco);
+  // command order is offset,vca,vco
+  const cmd = F.liveControl.formatCommand('SET_ALL', t.offset.pwm, t.vca.pwm, t.vco.pwm);
+  assert.strictEqual(cmd, 'SET,ALL,' + expOffset + ',' + expVca + ',' + expVco + '\n');
+});
+
+test('reportToHardwareTargets rejects unsupported capacitor index (firmware 0-6)', () => {
+  const cfg = defaults();
+  const report = F.calculations.calculateConfiguration({
+    name: 'Live test cap7',
+    frequency: 1000,
+    signalType: 'sine',
+    amplitudeMode: 'amplitude',
+    amplitudeVpp: 4,
+    vcaGain: NaN,
+    dcOffset: 0,
+    capMode: 'forced',
+    forcedCapIndex: 7,
+    vcaModel: 'experimental'
+  }, cfg);
+  const t = F.liveControl.reportToHardwareTargets(report, cfg);
+  assert.strictEqual(t.capValid, false);
+  assert.strictEqual(t.valid, false);
+  assert.ok(t.errors.some((e) => /CAP/.test(e)));
+});
+
 console.log('\n' + '='.repeat(60));
 console.log('Passed: ' + passed + '   Failed: ' + failed);
 if (failed) {
@@ -581,3 +778,7 @@ if (failed) {
 } else {
   console.log('All tests passed.');
 }
+
+
+
+

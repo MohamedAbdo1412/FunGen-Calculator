@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -17,6 +17,7 @@
     </div>
     <nav class="main-nav" aria-label="Primary">
       <button type="button" class="nav-btn is-active" data-view="calculator">Calculator</button>
+      <button type="button" class="nav-btn" data-view="live">Live Control</button>
       <button type="button" class="nav-btn" data-view="sweep">Frequency Sweep</button>
       <button type="button" class="nav-btn" data-view="records">Records</button>
       <button type="button" class="nav-btn" data-view="settings">Settings</button>
@@ -240,14 +241,14 @@
               </div>
               <div class="progress-stats">
                 <span id="sweep-progress-text">Ready</span>
-                <span class="progress-detail" id="sweep-progress-detail">—</span>
+                <span class="progress-detail" id="sweep-progress-detail">â€”</span>
               </div>
             </div>
 
             <div class="sweep-stats">
               <div class="stat">
                 <span class="stat-label">Total points</span>
-                <span class="stat-value" id="sweep-total-points">—</span>
+                <span class="stat-value" id="sweep-total-points">â€”</span>
               </div>
               <div class="stat">
                 <span class="stat-label">Completed</span>
@@ -320,16 +321,16 @@
         <div class="records-toolbar">
           <div class="search-box">
             <span class="search-icon" aria-hidden="true"></span>
-            <input type="search" id="record-search" placeholder="Search name, signal, capacitor, frequency…" aria-label="Search records">
+            <input type="search" id="record-search" placeholder="Search name, signal, capacitor, frequencyâ€¦" aria-label="Search records">
           </div>
           <label class="sort-control">
             <span>Sort</span>
             <select id="record-sort">
               <option value="date-desc">Newest first</option>
               <option value="date-asc">Oldest first</option>
-              <option value="name-asc">Name A–Z</option>
-              <option value="frequency-asc">Frequency ↑</option>
-              <option value="frequency-desc">Frequency ↓</option>
+              <option value="name-asc">Name Aâ€“Z</option>
+              <option value="frequency-asc">Frequency â†‘</option>
+              <option value="frequency-desc">Frequency â†“</option>
             </select>
           </label>
           <span class="records-count" id="records-count">0 records</span>
@@ -355,11 +356,207 @@
           </table>
         </div>
         <div id="records-empty" class="empty-inline is-hidden">
-          No saved configurations yet. Calculate a configuration and use “Save record”.
+          No saved configurations yet. Calculate a configuration and use â€œSave recordâ€.
         </div>
       </div>
     </section>
 
+    <!-- ============================ LIVE CONTROL ============================ -->
+    <section id="view-live" class="view" aria-labelledby="live-heading">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Hardware interface - FunGen-Serial v1</p>
+          <h1 id="live-heading">Live Control</h1>
+          <p class="lede">Connect to an Arduino Nano running <span class="mono">FunGen_Arduino.ino</span>. Live Control reuses the existing calculator engine and sends only validated protocol commands.</p>
+        </div>
+        <div class="page-head-actions">
+          <span class="pill" id="live-connection-pill">DISCONNECTED</span>
+          <span class="pill" id="live-sync-pill">NOT SYNCED</span>
+        </div>
+      </div>
+
+      <div class="panel-grid">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-step">Serial</p>
+              <h2 class="panel-title">Connection</h2>
+              <p class="panel-sub">Web Serial (Chrome/Edge). 115200 8-N-1, newline-terminated FunGen-Serial v1.</p>
+            </div>
+            <div class="live-status-badge" id="live-status-badge">Disconnected</div>
+          </div>
+          <div class="panel-body">
+            <div class="form-grid cols-2">
+              <div class="field">
+                <label for="live-port-label">Selected port</label>
+                <input id="live-port-label" type="text" readonly value="No port selected">
+                <p class="hint">The browser exposes limited port identity. Use "Choose Port" to grant access.</p>
+              </div>
+              <div class="field">
+                <label>Actions</label>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-ghost" id="live-choose-port-btn">Choose Port</button>
+                  <button type="button" class="btn btn-primary" id="live-connect-btn">Connect</button>
+                  <button type="button" class="btn btn-ghost" id="live-disconnect-btn" disabled>Disconnect</button>
+                </div>
+              </div>
+            </div>
+            <div class="kv-grid cols-4 live-kv">
+              <div class="kv"><dt>Protocol</dt><dd id="live-protocol">FunGen-Serial v1</dd></div>
+              <div class="kv"><dt>Device version</dt><dd id="live-device-version">-</dd></div>
+              <div class="kv"><dt>ADC feedback</dt><dd id="live-adc-status">Unknown</dd></div>
+              <div class="kv"><dt>Last telemetry</dt><dd id="live-last-telemetry">Never</dd></div>
+            </div>
+            <div class="alert-stack" id="live-connection-alerts"></div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-step">Calculator sync</p>
+              <h2 class="panel-title">Target from Calculator</h2>
+              <p class="panel-sub">Uses the same calculator report/config as the Calculator section. No duplicated math.</p>
+            </div>
+            <label class="toggle-inline"><input type="checkbox" id="live-apply-enabled"> <span>Live Apply enabled</span></label>
+          </div>
+          <div class="panel-body">
+            <div class="btn-row">
+              <button type="button" class="btn btn-ghost" id="live-refresh-target-btn">Refresh from Calculator</button>
+              <button type="button" class="btn btn-primary" id="live-apply-btn">Apply to Hardware</button>
+              <button type="button" class="btn btn-ghost" id="live-read-state-btn">Read State (GET)</button>
+              <button type="button" class="btn btn-danger" id="live-reset-btn">RESET Device</button>
+            </div>
+            <p class="hint" id="live-target-summary">No calculator report yet. Run Calculate in the Calculator section, or click Refresh from Calculator.</p>
+            <div class="table-wrap">
+              <table class="data-table compact">
+                <thead><tr><th>Channel</th><th>Calculator target</th><th>PWM (0-255)</th><th>Duty %</th><th>Expected 0-5V</th><th>Commanded</th><th>Measured</th></tr></thead>
+                <tbody id="live-target-table-body">
+                  <tr><td colspan="7" class="empty-row">No target calculated.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="alert-stack" id="live-target-alerts"></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="panel-grid">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-step">Outputs</p>
+              <h2 class="panel-title">PWM Channels (D11/D10/D9)</h2>
+              <p class="panel-sub">Raw 8-bit PWM values (0-255). Firmware configures ~62.5 kHz Fast PWM.</p>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="live-channel-grid">
+              <div class="live-channel" id="live-channel-offset">
+                <div class="live-channel-head"><span class="chip">D11</span><h3>OFFSET</h3></div>
+                <div class="live-metric"><span class="label">Target PWM</span><span class="value" id="live-offset-target-pwm">-</span></div>
+                <div class="live-metric"><span class="label">Commanded PWM</span><span class="value" id="live-offset-cmd-pwm">-</span></div>
+                <div class="live-metric"><span class="label">Measured</span><span class="value" id="live-offset-meas">Not wired / unavailable</span></div>
+              </div>
+              <div class="live-channel" id="live-channel-vca">
+                <div class="live-channel-head"><span class="chip">D10</span><h3>VCA</h3></div>
+                <div class="live-metric"><span class="label">Target PWM</span><span class="value" id="live-vca-target-pwm">-</span></div>
+                <div class="live-metric"><span class="label">Commanded PWM</span><span class="value" id="live-vca-cmd-pwm">-</span></div>
+                <div class="live-metric"><span class="label">Measured</span><span class="value" id="live-vca-meas">Not wired / unavailable</span></div>
+              </div>
+              <div class="live-channel" id="live-channel-vco">
+                <div class="live-channel-head"><span class="chip">D9</span><h3>VCO</h3></div>
+                <div class="live-metric"><span class="label">Target PWM</span><span class="value" id="live-vco-target-pwm">-</span></div>
+                <div class="live-metric"><span class="label">Commanded PWM</span><span class="value" id="live-vco-cmd-pwm">-</span></div>
+                <div class="live-metric"><span class="label">Measured</span><span class="value" id="live-vco-meas">Not wired / unavailable</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-step">Mux</p>
+              <h2 class="panel-title">Capacitor & Waveform Mux</h2>
+              <p class="panel-sub">U5 capacitor (0-6) and U8 waveform (0-2). Invalid channels are blocked.</p>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="form-grid cols-2">
+              <div class="field">
+                <label for="live-cap-select">Capacitor mux (U5)</label>
+                <select id="live-cap-select"></select>
+                <p class="hint" id="live-cap-hint">Channel 7 is unconnected and never sent.</p>
+              </div>
+              <div class="field">
+                <label for="live-wave-select">Waveform mux (U8)</label>
+                <select id="live-wave-select">
+                  <option value="0">0 - Triangle</option>
+                  <option value="1">1 - Square</option>
+                  <option value="2">2 - Sine</option>
+                </select>
+                <p class="hint">U8 C is hard-wired LOW; only 0-2 are valid.</p>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-ghost" id="live-apply-cap-btn">Apply Cap Mux</button>
+              <button type="button" class="btn btn-ghost" id="live-apply-wave-btn">Apply Wave Mux</button>
+              <button type="button" class="btn btn-ghost" id="live-sync-mux-from-calc-btn">Use Calculator Selection</button>
+            </div>
+            <div class="kv-grid cols-2 live-kv">
+              <div class="kv"><dt>Commanded cap index</dt><dd id="live-cap-cmd">-</dd></div>
+              <div class="kv"><dt>Commanded wave index</dt><dd id="live-wave-cmd">-</dd></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="panel-grid">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-step">Physical inputs</p>
+              <h2 class="panel-title">Button Monitor</h2>
+              <p class="panel-sub">Updates from EVENT,BUTTON and STATE bitmask. Buttons are active LOW on hardware (pressed=1 in protocol).</p>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="live-buttons" id="live-buttons">
+              <div class="live-button" data-btn="RESET"><span class="name">RESET</span><span class="state" id="live-btn-RESET">Released</span></div>
+              <div class="live-button" data-btn="UP"><span class="name">UP</span><span class="state" id="live-btn-UP">Released</span></div>
+              <div class="live-button" data-btn="DOWN"><span class="name">DOWN</span><span class="state" id="live-btn-DOWN">Released</span></div>
+              <div class="live-button" data-btn="LEFT"><span class="name">LEFT</span><span class="state" id="live-btn-LEFT">Released</span></div>
+              <div class="live-button" data-btn="RIGHT"><span class="name">RIGHT</span><span class="state" id="live-btn-RIGHT">Released</span></div>
+              <div class="live-button" data-btn="SELECT"><span class="name">SELECT</span><span class="state" id="live-btn-SELECT">Released</span></div>
+            </div>
+            <p class="hint" id="live-button-note">Physical RESET applies firmware defaults locally; the UI waits for STATE/GET reconciliation (no redundant RESET command sent back).</p>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <p class="panel-step">Diagnostics</p>
+              <h2 class="panel-title">Serial Log / State</h2>
+              <p class="panel-sub">Last command, acknowledgement, errors, and raw protocol lines.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-tiny" id="live-clear-log-btn">Clear log</button>
+          </div>
+          <div class="panel-body">
+            <div class="kv-grid cols-2 live-kv">
+              <div class="kv"><dt>Last command</dt><dd id="live-last-command">-</dd></div>
+              <div class="kv"><dt>Last ack/error</dt><dd id="live-last-ack">-</dd></div>
+            </div>
+            <div class="field">
+              <label for="live-state-raw">Last STATE snapshot</label>
+              <input id="live-state-raw" type="text" readonly value="-">
+            </div>
+            <pre class="live-log" id="live-log" aria-label="Serial diagnostic log"></pre>
+          </div>
+        </section>
+      </div>
+    </section>
     <!-- ============================= SETTINGS ============================= -->
     <section id="view-settings" class="view" aria-labelledby="settings-heading">
       <div class="page-heading">
@@ -389,7 +586,9 @@
   <script src="js/vca.js"></script>
   <script src="js/vco.js"></script>
   <script src="js/calculations.js"></script>
+  <script src="js/live-control.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
+

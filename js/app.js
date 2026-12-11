@@ -1,6 +1,6 @@
-/* global window, document, Blob, URL, FileReader */
+﻿/* global window, document, Blob, URL, FileReader */
 /*
- * FUNGEN Calculator — UI layer.
+ * FUNGEN Calculator â€” UI layer.
  * All engineering maths lives in calculations.js / vca.js / vco.js / dac.js.
  */
 (function () {
@@ -25,6 +25,30 @@
       completedPoints: 0,
       failedPoints: 0,
       currentIndex: 0
+    },
+    live: {
+      controller: null,
+      portInfo: null,
+      status: 'disconnected',
+      deviceVersion: null,
+      adcEnabled: null,
+      lastState: null,
+      lastTelemetryAt: null,
+      lastCommand: null,
+      lastAck: null,
+      lastError: null,
+      log: [],
+      target: null,
+      syncStatus: 'not-synced',
+      applyEnabled: false,
+      pollTimer: null,
+      pollInFlight: false,
+      pendingApply: false,
+      applying: false,
+      lastAppliedSignature: null,
+      draftDirty: false,
+      focusedField: 'frequency',
+      staleMs: 3000
     }
   };
 
@@ -49,7 +73,7 @@
   }
 
   function fmt(value, digits) {
-    if (!isNum(value)) return '—';
+    if (!isNum(value)) return 'â€”';
     var d = digits === undefined ? state.config.general.precision : digits;
     var abs = Math.abs(value);
     if (abs !== 0 && (abs >= 1e9 || abs < 1e-5)) return value.toExponential(Math.min(6, d + 2));
@@ -57,7 +81,7 @@
   }
 
   function fmtSignificant(value, digits) {
-    if (!isNum(value)) return '—';
+    if (!isNum(value)) return 'â€”';
     if (value === 0) return '0';
     var abs = Math.abs(value);
     if (abs >= 1e9 || abs < 1e-4) return value.toExponential(digits - 1);
@@ -66,7 +90,7 @@
   }
 
   function fmtHz(value) {
-    if (!isNum(value)) return '—';
+    if (!isNum(value)) return 'â€”';
     var abs = Math.abs(value);
     if (abs >= 1e9) return fmtSignificant(value / 1e9, 6) + ' GHz';
     if (abs >= 1e6) return fmtSignificant(value / 1e6, 6) + ' MHz';
@@ -79,21 +103,21 @@
   }
 
   function fmtResistance(value) {
-    if (!isNum(value)) return '—';
-    if (Math.abs(value) >= 1e6) return fmtSignificant(value / 1e6, 5) + ' MΩ';
-    if (Math.abs(value) >= 1e3) return fmtSignificant(value / 1e3, 5) + ' kΩ';
-    return fmtSignificant(value, 5) + ' Ω';
+    if (!isNum(value)) return 'â€”';
+    if (Math.abs(value) >= 1e6) return fmtSignificant(value / 1e6, 5) + ' MÎ©';
+    if (Math.abs(value) >= 1e3) return fmtSignificant(value / 1e3, 5) + ' kÎ©';
+    return fmtSignificant(value, 5) + ' Î©';
   }
 
   function fmtPercent(value, digits) {
-    if (!isNum(value)) return '—';
+    if (!isNum(value)) return 'â€”';
     return (value * 100).toFixed(digits === undefined ? 3 : digits) + '%';
   }
 
   function fmtDate(iso) {
-    if (!iso) return '—';
+    if (!iso) return 'â€”';
     var date = new Date(iso);
-    if (isNaN(date.getTime())) return '—';
+    if (isNaN(date.getTime())) return 'â€”';
     return date.toLocaleString(undefined, {
       year: 'numeric', month: 'short', day: '2-digit',
       hour: '2-digit', minute: '2-digit'
@@ -101,7 +125,7 @@
   }
 
   function capLabel(entry) {
-    return entry && entry.label ? entry.label : '—';
+    return entry && entry.label ? entry.label : 'â€”';
   }
 
   function toast(message, type) {
@@ -213,7 +237,7 @@
     var select = el.forcedCap;
     if (!select) return;
     select.innerHTML = state.config.capacitors.map(function (cap) {
-      return '<option value="' + esc(cap.index) + '">MUX ' + esc(cap.index) + ' — ' +
+      return '<option value="' + esc(cap.index) + '">MUX ' + esc(cap.index) + ' â€” ' +
         esc(cap.label || fmtCap(cap.value)) + ' (' + esc(fmtCap(cap.value)) + ')</option>';
     }).join('');
     if (selectedIndex !== undefined && selectedIndex !== null) {
@@ -309,6 +333,7 @@
     var report = F.calculations.calculateConfiguration(input, config);
     state.lastReport = report;
     renderReport(report);
+    try { if (typeof refreshLiveTarget === 'function') refreshLiveTarget(); } catch (e) {}
     if (state.snapshotRecord) {
       renderSnapshotBanner(state.snapshotRecord);
     } else {
@@ -339,8 +364,8 @@
   function renderSnapshotBanner(record) {
     el.reportBanner.classList.remove('is-hidden');
     el.reportBanner.innerHTML =
-      '<span><strong>Historical snapshot</strong> — record “' + esc(record.name) +
-        '”, saved ' + esc(fmtDate(record.createdAt)) + '. Results use the hardware settings captured at save time.</span>' +
+      '<span><strong>Historical snapshot</strong> â€” record â€œ' + esc(record.name) +
+        'â€, saved ' + esc(fmtDate(record.createdAt)) + '. Results use the hardware settings captured at save time.</span>' +
       '<span class="row-actions">' +
         '<button type="button" class="btn btn-ghost btn-tiny" id="snapshot-use-current">Use current settings</button>' +
         '<button type="button" class="btn btn-ghost btn-tiny" id="snapshot-recalc">Recalculate</button>' +
@@ -374,15 +399,15 @@
 
   function kv(label, value, cls) {
     return '<div class="kv"><dt>' + esc(label) + '</dt><dd' +
-      (cls ? ' class="' + cls + '"' : '') + '>' + (value === undefined || value === null ? '—' : value) + '</dd></div>';
+      (cls ? ' class="' + cls + '"' : '') + '>' + (value === undefined || value === null ? 'â€”' : value) + '</dd></div>';
   }
 
   function dacPanelHtml(panel, extraRows) {
     if (!panel) return '<p class="hint">No DAC result available.</p>';
     var rows = [
-      ['DAC chip', 'MCP4922 #' + panel.device + ' · channel ' + panel.channel],
-      ['Chip select', 'Arduino pin ' + (panel.csPin === null ? '—' : panel.csPin)],
-      ['Reference / gain', fmt(panel.vref, 4) + ' V · ' + panel.gain + '×'],
+      ['DAC chip', 'MCP4922 #' + panel.device + ' Â· channel ' + panel.channel],
+      ['Chip select', 'Arduino pin ' + (panel.csPin === null ? 'â€”' : panel.csPin)],
+      ['Reference / gain', fmt(panel.vref, 4) + ' V Â· ' + panel.gain + 'Ã—'],
       ['Resolution', panel.resolution + ' bit'],
       ['Required DAC voltage', fmt(panel.requiredVoltage, 6) + ' V'],
       ['Escaped code', String(panel.code)],
@@ -393,7 +418,7 @@
     if (extraRows) rows = rows.concat(extraRows);
     return '<div class="dac-panel' + (panel.saturated ? ' is-saturated' : '') + '">' +
       '<div class="dac-panel-head"><div><h3>' + esc(panel.label) + '</h3>' +
-        '<div class="sub">MCP4922 #' + panel.device + panel.channel + ' · CS ' + esc(panel.csPin) + '</div></div>' +
+        '<div class="sub">MCP4922 #' + panel.device + panel.channel + ' Â· CS ' + esc(panel.csPin) + '</div></div>' +
         (panel.saturated ? '<span class="dac-flag">SATURATED</span>' : '<span class="chip chip-green">OK</span>') +
       '</div>' +
       '<div class="dac-body">' +
@@ -401,7 +426,7 @@
           return '<div class="dac-row"><span class="label">' + esc(row[0]) + '</span><span class="value">' +
             esc(row[1]) + '</span></div>';
         }).join('') +
-        '<div class="dac-code">' + esc(panel.hex) + ' · ' + esc(panel.binary) + '</div>' +
+        '<div class="dac-code">' + esc(panel.hex) + ' Â· ' + esc(panel.binary) + '</div>' +
       '</div></div>';
   }
 
@@ -463,13 +488,13 @@
         kv('Actual DC offset', fmt(g.actualOffset, 5) + ' V') +
         kv('Desired VCA gain', fmt(g.desiredGain, 5) + ' V/V') +
         kv('Actual VCA gain', fmt(vca.actualGain, 5) + ' V/V') +
-        kv('Selected capacitor', sel ? esc(sel.label) : '—') +
-        kv('Selected signal MUX', g.selectedSignalMux || '—') +
+        kv('Selected capacitor', sel ? esc(sel.label) : 'â€”') +
+        kv('Selected signal MUX', g.selectedSignalMux || 'â€”') +
         kv('Overall validity', report.valid ? (report.warnings.length ? 'Valid with warnings' : 'Valid') : 'Invalid',
           report.valid ? (report.warnings.length ? 'warn' : 'good') : 'bad') +
       '</div>' +
       '<div class="section-note">Requested output window: ' +
-        (isNum(off.outputMin) ? esc(fmt(off.outputMin, 4)) + ' V to ' + esc(fmt(off.outputMax, 4)) + ' V' : '—') +
+        (isNum(off.outputMin) ? esc(fmt(off.outputMin, 4)) + ' V to ' + esc(fmt(off.outputMax, 4)) + ' V' : 'â€”') +
         '. Configured output limits: ' + esc(fmt(reportConfig.general.outputMinV, 4)) + ' V to ' +
         esc(fmt(reportConfig.general.outputMaxV, 4)) + ' V.</div>');
 
@@ -480,7 +505,7 @@
         kv('Selected capacitor', esc(sel.label), 'accent') +
         kv('Capacitance', esc(fmtCap(sel.capacitance))) +
         kv('MUX index', sel.index) +
-        kv('Binary MUX code', esc(sel.mux ? sel.mux.binary : '—'), 'accent') +
+        kv('Binary MUX code', esc(sel.mux ? sel.mux.binary : 'â€”'), 'accent') +
         kv('Symmetric frequency', fmtHz(sel.fSym)) +
         kv('Min achievable', fmtHz(sel.fMin) + (sel.fMinAsymptotic ? ' (asymptotic)' : '')) +
         kv('Max achievable', fmtHz(sel.fMax)) +
@@ -501,9 +526,9 @@
         '<td class="num">' + esc(fmtHz(c.fMax)) + '</td>' +
         '<td class="num">' + esc(fmtHz(c.fSym)) + '</td>' +
         '<td class="num">' + esc(fmt(c.vc, 5)) + '</td>' +
-        '<td class="num">' + esc(c.dacCode === null ? '—' : c.dacCode) + '</td>' +
+        '<td class="num">' + esc(c.dacCode === null ? 'â€”' : c.dacCode) + '</td>' +
         '<td>' + (c.feasible ? '<span class="chip chip-green">YES</span>' : '<span class="chip chip-red">NO</span>') + '</td>' +
-        '<td class="num">' + esc(c.score === null ? '—' : c.score.toFixed(2)) + '</td>' +
+        '<td class="num">' + esc(c.score === null ? 'â€”' : c.score.toFixed(2)) + '</td>' +
         '<td class="muted">' + esc(c.reason) + '</td>' +
       '</tr>';
     }).join('');
@@ -517,7 +542,7 @@
         '<th class="num">f min</th><th class="num">f max</th><th class="num">f sym</th>' +
         '<th class="num">Vc</th><th class="num">DAC</th><th>Feasible</th><th class="num">Score</th><th>Reason</th>' +
       '</tr></thead><tbody>' + candidateRows + '</tbody></table></div>' +
-      '<p class="hint">* Minimum is asymptotic (f → 0 as Im1 → Iref). f_sym = Iref/(4·C·Vth).</p>');
+      '<p class="hint">* Minimum is asymptotic (f â†’ 0 as Im1 â†’ Iref). f_sym = Iref/(4Â·CÂ·Vth).</p>');
 
     /* C. Signal MUX */
     var sm = report.signalMux;
@@ -550,9 +575,9 @@
         kv('Required control voltage', fmt(vca.requiredControlVoltage, 6) + ' V') +
         kv('Actual control voltage', fmt(vca.actualControlVoltage, 6) + ' V') +
         kv('Actual output amplitude', fmt(vca.actualAmplitudeVpp, 6) + ' Vpp') +
-        kv('DAC voltage', vca.dac ? fmt(vca.dac.requiredVoltage, 6) + ' V' : '—') +
-        kv('DAC decimal code', vca.dac ? vca.dac.code : '—') +
-        kv('DAC hex / binary', vca.dac ? vca.dac.hex + ' / ' + vca.dac.binary : '—') +
+        kv('DAC voltage', vca.dac ? fmt(vca.dac.requiredVoltage, 6) + ' V' : 'â€”') +
+        kv('DAC decimal code', vca.dac ? vca.dac.code : 'â€”') +
+        kv('DAC hex / binary', vca.dac ? vca.dac.hex + ' / ' + vca.dac.binary : 'â€”') +
         vcaRows +
         kv('Saturation state', vca.saturated ? 'Saturated / limited' : 'Linear', vca.saturated ? 'warn' : 'good') +
       '</div>' +
@@ -616,10 +641,10 @@
         kv('Symmetry condition', d ? 'Im1/Iref = ' + fmt(d.currentRatio, 6) + (d.symmetrical ? ' (sym.)' : ' (asym.)') : '-') +
         kv('Vd mode', isPiecewise ? 'Piecewise empirical' : 'Power law (legacy)') +
         (isPiecewise
-          ? kv('Vd range', piecewiseRange ? (piecewiseRange.fMinHz + '–' + piecewiseRange.fMaxHz + ' Hz') : '-') +
+          ? kv('Vd range', piecewiseRange ? (piecewiseRange.fMinHz + 'â€“' + piecewiseRange.fMaxHz + ' Hz') : '-') +
             kv('Reference frequency', piecewiseRange ? (piecewiseRange.referenceHz + ' Hz') : '-') +
             kv('x = log10(f/f_ref)', isNum(piecewiseX) ? piecewiseX.toFixed(6) : '-') +
-            kv('y = c3·x³ + c2·x² + c1·x + c0', isNum(piecewiseY) ? piecewiseY.toFixed(6) : '-') +
+            kv('y = c3Â·xÂ³ + c2Â·xÂ² + c1Â·x + c0', isNum(piecewiseY) ? piecewiseY.toFixed(6) : '-') +
             kv('Vd = 10^y', isNum(piecewiseVd) ? fmt(piecewiseVd, 8) + ' V' : '-')
           : kv('Vd equation', vdCoeff.toExponential(6) + ' * f^' + vdExp.toFixed(4))) +
         kv('Discharge time t_off', d ? fmt(d.tDischarge, 10) + ' s' : '-') +
@@ -641,18 +666,18 @@
         kv('Desired output offset', fmt(off.requestedOffset, 6) + ' V') +
         kv('Required DAC voltage', fmt(off.requiredDacVoltage, 6) + ' V') +
         kv('Actual output offset', fmt(off.actualOutputOffset, 6) + ' V', isNum(off.actualOutputOffset) ? 'accent' : 'bad') +
-        kv('Offset error', isNum(off.offsetError) ? fmt(off.offsetError, 8) + ' V' : '—') +
-        kv('DAC decimal code', off.dac ? off.dac.code : '—') +
-        kv('DAC hex / binary', off.dac ? off.dac.hex + ' / ' + off.dac.binary : '—') +
-        kv('Output minimum', isNum(off.outputMin) ? fmt(off.outputMin, 6) + ' V' : '—') +
-        kv('Output maximum', isNum(off.outputMax) ? fmt(off.outputMax, 6) + ' V' : '—') +
+        kv('Offset error', isNum(off.offsetError) ? fmt(off.offsetError, 8) + ' V' : 'â€”') +
+        kv('DAC decimal code', off.dac ? off.dac.code : 'â€”') +
+        kv('DAC hex / binary', off.dac ? off.dac.hex + ' / ' + off.dac.binary : 'â€”') +
+        kv('Output minimum', isNum(off.outputMin) ? fmt(off.outputMin, 6) + ' V' : 'â€”') +
+        kv('Output maximum', isNum(off.outputMax) ? fmt(off.outputMax, 6) + ' V' : 'â€”') +
         kv('Clipping status', off.clipping ? 'CLIPPING' : 'Within limits', off.clipping ? 'bad' : 'good') +
       '</div>' +
       '<div class="subheading">Offset DAC panel</div>' +
       '<div class="dac-grid">' + dacPanelHtml(off.dac, [
         ['Requested offset', fmt(off.requestedOffset, 6) + ' V'],
         ['Actual output offset', fmt(off.actualOutputOffset, 6) + ' V'],
-        ['Offset error', isNum(off.offsetError) ? fmt(off.offsetError, 8) + ' V' : '—']
+        ['Offset error', isNum(off.offsetError) ? fmt(off.offsetError, 8) + ' V' : 'â€”']
       ]) + '</div>' +
       '<div class="section-note' + (off.clipping ? ' warn' : '') + '">' +
         (off.clipping
@@ -699,7 +724,7 @@
         '</tr></thead><tbody>' + rows + '</tbody></table></div></div>';
     }).join('');
     return '<details class="calc-details">' +
-      '<summary>Show Calculation Details — ' + report.details.length + ' verified steps</summary>' +
+      '<summary>Show Calculation Details â€” ' + report.details.length + ' verified steps</summary>' +
       '<div class="details-body">' + sections + '</div></details>';
   }
 
@@ -723,7 +748,7 @@
       renderRecords();
       var recalc = document.getElementById('save-record-name');
       if (recalc) recalc.value = name;
-      toast('Record “' + name + '” saved to LocalStorage.', 'ok');
+      toast('Record â€œ' + name + 'â€ saved to LocalStorage.', 'ok');
     } catch (error) {
       toast('Could not save record: ' + error.message, 'bad');
     }
@@ -769,10 +794,10 @@
         '<td class="name-cell"><strong>' + esc(r.name) + '</strong><small>' + esc((r.notes || '').slice(0, 60)) + '</small></td>' +
         '<td class="mono muted">' + esc(fmtDate(r.createdAt)) + '</td>' +
         '<td class="num">' + esc(fmtHz(r.requestedFrequency)) + '</td>' +
-        '<td>' + esc(r.signalType || '—') + '</td>' +
-        '<td class="num">' + esc(isNum(r.amplitudeVpp) ? fmt(r.amplitudeVpp, 4) + ' Vpp' : '—') + '</td>' +
-        '<td class="num">' + esc(isNum(r.dcOffset) ? fmt(r.dcOffset, 4) + ' V' : '—') + '</td>' +
-        '<td>' + esc(selected ? selected.label + ' [' + selected.muxBinary + ']' : '—') + '</td>' +
+        '<td>' + esc(r.signalType || 'â€”') + '</td>' +
+        '<td class="num">' + esc(isNum(r.amplitudeVpp) ? fmt(r.amplitudeVpp, 4) + ' Vpp' : 'â€”') + '</td>' +
+        '<td class="num">' + esc(isNum(r.dcOffset) ? fmt(r.dcOffset, 4) + ' V' : 'â€”') + '</td>' +
+        '<td>' + esc(selected ? selected.label + ' [' + selected.muxBinary + ']' : 'â€”') + '</td>' +
         '<td>' + esc(r.vcaModel === 'theoretical' ? 'Theoretical' : 'Experimental') + '</td>' +
         '<td><span class="validity-pill ' + esc(status) + '">' + esc(status === 'valid' ? 'Valid' : status === 'warning' ? 'Warnings' : 'Invalid') + '</span></td>' +
         '<td><div class="row-actions">' +
@@ -814,7 +839,7 @@
     } else if (action === 'export') {
       downloadFile('fungen-record-' + safeFilename(record.name) + '.json', F.storage.serializeRecord(record));
     } else if (action === 'delete') {
-      if (!window.confirm('Delete record “' + record.name + '”? This cannot be undone.')) return;
+      if (!window.confirm('Delete record â€œ' + record.name + 'â€? This cannot be undone.')) return;
       F.storage.deleteRecord(id);
       state.records = F.storage.loadRecords();
       if (state.snapshotRecord && state.snapshotRecord.id === id) state.snapshotRecord = null;
@@ -833,7 +858,7 @@
     renderReport(record.report);
     renderSnapshotBanner(record);
     setView('calculator');
-    toast('Loaded historical record “' + record.name + '”.', 'ok');
+    toast('Loaded historical record â€œ' + record.name + 'â€.', 'ok');
   }
 
   function openEditRecordModal(record) {
@@ -841,7 +866,7 @@
     var snapshot = record.hardwareSnapshot || state.config;
     var capOptions = (snapshot.capacitors || []).map(function (c) {
       return '<option value="' + esc(c.index) + '"' + (Number(input.forcedCapIndex) === Number(c.index) ? ' selected' : '') + '>' +
-        'MUX ' + esc(c.index) + ' — ' + esc(c.label) + '</option>';
+        'MUX ' + esc(c.index) + ' â€” ' + esc(c.label) + '</option>';
     }).join('');
     var body =
       '<div class="field"><label for="edit-name">Name</label><input id="edit-name" type="text" maxlength="80" value="' + esc(record.name) + '"></div>' +
@@ -865,7 +890,7 @@
       '</div>' +
       '<div class="field-row">' +
         '<div class="field"><label for="edit-amplitude">Desired output (Vpp)</label><input id="edit-amplitude" type="number" step="any" value="' + esc(isNum(input.amplitudeVpp) ? input.amplitudeVpp : '') + '"></div>' +
-        '<div class="field"><label for="edit-gain">Direct VCA gain (×)</label><input id="edit-gain" type="number" step="any" min="0" value="' + esc(isNum(input.vcaGain) ? input.vcaGain : '') + '"></div>' +
+        '<div class="field"><label for="edit-gain">Direct VCA gain (Ã—)</label><input id="edit-gain" type="number" step="any" min="0" value="' + esc(isNum(input.vcaGain) ? input.vcaGain : '') + '"></div>' +
       '</div>' +
       '<div class="field-row">' +
         '<div class="field"><label for="edit-offset">DC offset (V)</label><input id="edit-offset" type="number" step="any" value="' + esc(isNum(input.dcOffset) ? input.dcOffset : 0) + '"></div>' +
@@ -921,7 +946,7 @@
   var SETTINGS_CAP_UNITS = [
     { unit: 'F', factor: 1 },
     { unit: 'mF', factor: 1e-3 },
-    { unit: 'µF', factor: 1e-6 },
+    { unit: 'ÂµF', factor: 1e-6 },
     { unit: 'nF', factor: 1e-9 },
     { unit: 'pF', factor: 1e-12 }
   ];
@@ -930,11 +955,11 @@
 
   var SETTINGS_DAC_FIELDS = [
     { field: 'vref', label: 'Vref (V)', step: 'any' },
-    { field: 'gain', label: 'Output gain (×)', step: 'any' },
+    { field: 'gain', label: 'Output gain (Ã—)', step: 'any' },
     { field: 'resolution', label: 'Resolution (bit)', step: '1' },
     { field: 'vmin', label: 'Min voltage (V)', step: 'any' },
     { field: 'vmax', label: 'Max voltage (V)', step: 'any' },
-    { field: 'calGain', label: 'Cal gain (×)', step: 'any' },
+    { field: 'calGain', label: 'Cal gain (Ã—)', step: 'any' },
     { field: 'calOffset', label: 'Cal offset (V)', step: 'any' }
   ];
 
@@ -1041,14 +1066,14 @@
 
   function allocationCsText(deviceId) {
     var pin = devicePinFromDom(deviceId);
-    return pin === null ? '—' : 'CS pin ' + pin;
+    return pin === null ? 'â€”' : 'CS pin ' + pin;
   }
 
   function allocationCsTextFromConfig(config, deviceId) {
     var device = F.config.getDevice(config, deviceId);
     return device && device.csPin !== null && device.csPin !== undefined
       ? 'CS pin ' + device.csPin
-      : '—';
+      : 'â€”';
   }
 
   function readDevicePins() {
@@ -1072,7 +1097,7 @@
       var key = row.getAttribute('data-alloc-row');
       var deviceSelect = row.querySelector('[data-dac="' + key + '"][data-field="device"]');
       var cell = row.querySelector('[data-cs-for="' + key + '"]');
-      if (cell) cell.textContent = deviceSelect ? allocationCsText(deviceSelect.value) : '—';
+      if (cell) cell.textContent = deviceSelect ? allocationCsText(deviceSelect.value) : 'â€”';
     });
   }
 
@@ -1182,18 +1207,18 @@
     /* B. VCO */
     html += settingsSection('B', 'VCO network and control calibration',
       '<div class="settings-grid cols-4">' +
-        settingsField('R5', 'vco.r5', vco.r5, 'Ω') +
-        settingsField('R6', 'vco.r6', vco.r6, 'Ω') +
-        settingsField('R7', 'vco.r7', vco.r7, 'Ω') +
-        settingsField('R8', 'vco.r8', vco.r8, 'Ω') +
-        settingsField('R9', 'vco.r9', vco.r9, 'Ω') +
-        settingsField('R10', 'vco.r10', vco.r10, 'Ω') +
+        settingsField('R5', 'vco.r5', vco.r5, 'Î©') +
+        settingsField('R6', 'vco.r6', vco.r6, 'Î©') +
+        settingsField('R7', 'vco.r7', vco.r7, 'Î©') +
+        settingsField('R8', 'vco.r8', vco.r8, 'Î©') +
+        settingsField('R9', 'vco.r9', vco.r9, 'Î©') +
+        settingsField('R10', 'vco.r10', vco.r10, 'Î©') +
         settingsField('C2 (op-amp feedback)', 'vco.c2', vco.c2 * 1e9, 'nF') +
         settingsField('Vsat', 'vco.vsat', vco.vsat, 'V') +
         settingsField('VCC (op-amp supply)', 'vco.vcc', vco.vcc, 'V') +
         settingsField('VEE (op-amp supply)', 'vco.vee', vco.vee, 'V') +
       '</div>' +
-      '<div class="subheading">VCO DAC control mapping (DAC voltage → Vc)</div>' +
+      '<div class="subheading">VCO DAC control mapping (DAC voltage â†’ Vc)</div>' +
       '<div class="settings-grid cols-4">' +
         settingsField('Mapping gain', 'vco.control.gain', vco.control.gain, 'V/V') +
         settingsField('Mapping offset', 'vco.control.offset', vco.control.offset, 'V') +
@@ -1210,7 +1235,7 @@
         ]) +
       '</div>' +
       '<div class="settings-grid cols-4" id="vd-piecewise-fields" style="display: ' + (((vco.vd||{}).mode || 'piecewise') === 'piecewise' ? 'grid' : 'none') + ';">' +
-        '<div class="settings-field" style="grid-column: 1 / -1;"><strong>Range 1: 1000–10000 Hz</strong> (x = log10(f/1000), y = c3·x³ + c2·x² + c1·x + c0, Vd = 10ʸ)</div>' +
+        '<div class="settings-field" style="grid-column: 1 / -1;"><strong>Range 1: 1000â€“10000 Hz</strong> (x = log10(f/1000), y = c3Â·xÂ³ + c2Â·xÂ² + c1Â·x + c0, Vd = 10Ê¸)</div>' +
         settingsField('fMin (Hz)', 'vco.vd.ranges[0].fMinHz', (vco.vd||{}).ranges?.[0]?.fMinHz || 1000, 'Hz') +
         settingsField('fMax (Hz)', 'vco.vd.ranges[0].fMaxHz', (vco.vd||{}).ranges?.[0]?.fMaxHz || 10000, 'Hz') +
         settingsField('Reference (Hz)', 'vco.vd.ranges[0].referenceHz', (vco.vd||{}).ranges?.[0]?.referenceHz || 1000, 'Hz') +
@@ -1218,7 +1243,7 @@
         settingsField('c2', 'vco.vd.ranges[0].coeffs.c2', (vco.vd||{}).ranges?.[0]?.coeffs?.c2 || -0.0235965062209673, '') +
         settingsField('c1', 'vco.vd.ranges[0].coeffs.c1', (vco.vd||{}).ranges?.[0]?.coeffs?.c1 || 0.90197314351171, '') +
         settingsField('c0', 'vco.vd.ranges[0].coeffs.c0', (vco.vd||{}).ranges?.[0]?.coeffs?.c0 || -1.95860731484178, '') +
-        '<div class="settings-field" style="grid-column: 1 / -1;"><strong>Range 2: 10000–100000 Hz</strong> (t = log10(f/10000), y = c3·t³ + c2·t² + c1·t + c0, Vd = 10ʸ)</div>' +
+        '<div class="settings-field" style="grid-column: 1 / -1;"><strong>Range 2: 10000â€“100000 Hz</strong> (t = log10(f/10000), y = c3Â·tÂ³ + c2Â·tÂ² + c1Â·t + c0, Vd = 10Ê¸)</div>' +
         settingsField('fMin (Hz)', 'vco.vd.ranges[1].fMinHz', (vco.vd||{}).ranges?.[1]?.fMinHz || 10000, 'Hz') +
         settingsField('fMax (Hz)', 'vco.vd.ranges[1].fMaxHz', (vco.vd||{}).ranges?.[1]?.fMaxHz || 100000, 'Hz') +
         settingsField('Reference (Hz)', 'vco.vd.ranges[1].referenceHz', (vco.vd||{}).ranges?.[1]?.referenceHz || 10000, 'Hz') +
@@ -1234,7 +1259,7 @@
       '<div class="subheading">2N7002 MOSFET model (numerical operating point)</div>' +
       '<div class="settings-grid cols-4">' +
         settingsField('VTO (threshold)', 'vco.mosfet.vto', (vco.mosfet||{}).vto, 'V') +
-        settingsField('KP (transconductance)', 'vco.mosfet.kp', (vco.mosfet||{}).kp, 'A/V²') +
+        settingsField('KP (transconductance)', 'vco.mosfet.kp', (vco.mosfet||{}).kp, 'A/VÂ²') +
         settingsField('Lambda', 'vco.mosfet.lambda', (vco.mosfet||{}).lambda, '1/V') +
         settingsField('VGS offset', 'vco.mosfet.vgsOffset', (vco.mosfet||{}).vgsOffset, 'V') +
         settingsField('VGS gain (from Vc)', 'vco.mosfet.vgsGain', (vco.mosfet||{}).vgsGain, 'V/V') +
@@ -1254,25 +1279,25 @@
       '<div class="settings-field-grid cols-4">' +
         settingsSelect('Active model', 'vca.model', vca.model, modelOptions) +
         settingsTextField('JFET type', 'vca.jfetType', vca.jfetType) +
-        settingsField('R3', 'vca.r3', vca.r3, 'Ω') +
-        settingsField('R5', 'vca.r5', vca.r5, 'Ω') +
-        settingsField('R6', 'vca.r6', vca.r6, 'Ω') +
+        settingsField('R3', 'vca.r3', vca.r3, 'Î©') +
+        settingsField('R5', 'vca.r5', vca.r5, 'Î©') +
+        settingsField('R6', 'vca.r6', vca.r6, 'Î©') +
         settingsScaledField('IDSS1', 'vca.idss1', vca.idss1, 1e-3, 'mA') +
         settingsField('VP1', 'vca.vp1', vca.vp1, 'V') +
         settingsScaledField('IDSS2', 'vca.idss2', vca.idss2, 1e-3, 'mA') +
         settingsField('VP2', 'vca.vp2', vca.vp2, 'V') +
       '</div>' +
       '<div class="subheading">Experimental calibration</div>' +
-      '<p class="settings-note mono">Av = a + b·Vc + c·Vc² for Vc &lt; Vc,limit; Av = Av,max above the limit.</p>' +
+      '<p class="settings-note mono">Av = a + bÂ·Vc + cÂ·VcÂ² for Vc &lt; Vc,limit; Av = Av,max above the limit.</p>' +
       '<div class="settings-field-grid cols-4">' +
         settingsField('Coefficient a', 'vca.a', vca.a, 'V/V') +
         settingsField('Coefficient b', 'vca.b', vca.b, '1/V') +
-        settingsField('Coefficient c', 'vca.c', vca.c, '1/V²') +
+        settingsField('Coefficient c', 'vca.c', vca.c, '1/VÂ²') +
         settingsField('Vc limit', 'vca.vcLimit', vca.vcLimit, 'V') +
         settingsField('Av maximum', 'vca.avMax', vca.avMax, 'V/V') +
       '</div>' +
-      '<div class="subheading">DAC voltage → VCA control voltage</div>' +
-      '<p class="settings-note mono">Vc = offset + gain · (invert ? span − Vdac : Vdac)</p>' +
+      '<div class="subheading">DAC voltage â†’ VCA control voltage</div>' +
+      '<p class="settings-note mono">Vc = offset + gain Â· (invert ? span âˆ’ Vdac : Vdac)</p>' +
       '<div class="settings-field-grid cols-3">' +
         settingsField('Control gain', 'vca.control.gain', vca.control.gain, 'V/V') +
         settingsField('Control offset', 'vca.control.offset', vca.control.offset, 'V') +
@@ -1339,7 +1364,7 @@
         '<th>Parameter</th>' +
         SETTINGS_DAC_LOGICALS.map(function (item) { return '<th>' + esc(item.name) + '</th>'; }).join('') +
       '</tr></thead><tbody>' + dacParamRows + '</tbody></table></div>' +
-      '<p class="settings-note">D = round(((Vdac − calOffset)/calGain) · 2^N / (Vref · gain)). ' +
+      '<p class="settings-note">D = round(((Vdac âˆ’ calOffset)/calGain) Â· 2^N / (Vref Â· gain)). ' +
         'The output limits below clamp only legal hardware codes; unreachable requests are reported as saturated.</p>');
 
     /* E. Capacitor MUX */
@@ -1354,7 +1379,7 @@
       '</tr></thead><tbody id="settings-cap-body">' + capRows + '</tbody></table></div>' +
       '<div class="form-actions"><button type="button" class="btn btn-ghost btn-tiny" data-settings-action="add-cap">Add capacitor</button></div>' +
       '<p class="settings-note">MUX indices must be unique and fit inside the configured address width. ' +
-        'The calculator recomputes each capacitor’s achievable frequency range from the VCO control window.</p>');
+        'The calculator recomputes each capacitorâ€™s achievable frequency range from the VCO control window.</p>');
 
     /* F. Signal MUX and offset */
     var signalRows = SETTINGS_SIGNAL_TYPES.map(function (type) {
@@ -1380,7 +1405,7 @@
       '<p class="settings-note">Signal-MUX codes are editable placeholders until the real hardware encoding is supplied. ' +
         'The engine reports that assumption in every calculation.</p>' +
       '<div class="subheading">DC-offset DAC and output mapping</div>' +
-      '<p class="settings-note mono">Vout = analogOffset + calibration + analogGain · (invert ? DACmin+DACmax−Vdac : Vdac)</p>' +
+      '<p class="settings-note mono">Vout = analogOffset + calibration + analogGain Â· (invert ? DACmin+DACmaxâˆ’Vdac : Vdac)</p>' +
       '<div class="settings-field-grid cols-4">' +
         settingsField('DAC mapping minimum', 'offset.dacMin', off.dacMin, 'V') +
         settingsField('DAC mapping maximum', 'offset.dacMax', off.dacMax, 'V') +
@@ -1891,8 +1916,8 @@
 
     var errors = validateSettings(draft);
     if (errors.length) {
-      setSettingsStatus('Settings were not saved — ' + errors.length + ' validation issue' +
-        (errors.length === 1 ? '' : 's') + ': ' + errors.join(' · '), 'bad');
+      setSettingsStatus('Settings were not saved â€” ' + errors.length + ' validation issue' +
+        (errors.length === 1 ? '' : 's') + ': ' + errors.join(' Â· '), 'bad');
       toast('Settings validation failed: ' + errors[0], 'bad');
       return;
     }
@@ -1919,7 +1944,7 @@
   function restoreDefaultSettings() {
     var defaults = F.config.defaults();
     renderSettings(defaults);
-    setSettingsStatus('Factory defaults loaded into the form. Click “Save settings” to apply them. ' +
+    setSettingsStatus('Factory defaults loaded into the form. Click â€œSave settingsâ€ to apply them. ' +
       'Saved records are not affected.', 'ok');
     toast('Factory defaults loaded into the form.', 'ok');
   }
@@ -2000,7 +2025,7 @@
         kv('Skipped invalid', String(parsed.rejected || 0)) +
       '</div>' +
       '<p class="hint">Choose how records whose IDs already exist should be handled. ' +
-        '“Replace matching” overwrites those records; “Import as copies” keeps both and assigns new IDs. ' +
+        'â€œReplace matchingâ€ overwrites those records; â€œImport as copiesâ€ keeps both and assigns new IDs. ' +
         'Records with new IDs are added in either mode.</p>';
 
     showModal('Import records', body, [
@@ -2105,7 +2130,7 @@
     if (validation.valid) {
       el.sweepTotalPoints.textContent = validation.estimatedPoints;
     } else {
-      el.sweepTotalPoints.textContent = '—';
+      el.sweepTotalPoints.textContent = 'â€”';
     }
   }
 
@@ -2204,14 +2229,14 @@
     tr.innerHTML =
       '<td class="mono">' + esc(pointData.index) + '</td>' +
       '<td class="num mono">' + esc(fmt(pointData.desired_frequency_hz, 6)) + '</td>' +
-      '<td class="num mono">' + esc(pointData.actual_frequency_hz !== null && pointData.actual_frequency_hz !== undefined ? fmt(pointData.actual_frequency_hz, 6) : '—') + '</td>' +
-      '<td class="num mono">' + esc(isNum(pointData.frequency_error_hz) ? fmt(pointData.frequency_error_hz, 6) : '—') + '</td>' +
-      '<td class="num mono">' + esc(isNum(pointData.frequency_error_percent) ? fmtPercent(pointData.frequency_error_percent / 100, 3) : '—') + '</td>' +
-      '<td>' + esc(pointData.selected_capacitor_label || '—') + (pointData.mux_channel !== null ? ' [MUX ' + pointData.mux_channel + ']' : '') + '</td>' +
-      '<td class="num mono">' + esc(isNum(pointData.vc_volts) ? fmt(pointData.vc_volts, 6) : '—') + '</td>' +
-      '<td class="num mono">' + esc(isNum(pointData.vdac_volts) ? fmt(pointData.vdac_volts, 6) : '—') + '</td>' +
-      '<td class="num mono">' + esc(isNum(pointData.vd_volts) ? fmt(pointData.vd_volts, 6) : '—') + '</td>' +
-      '<td class="num mono">' + esc(isNum(pointData.gain) ? fmt(pointData.gain, 4) : '—') + '</td>' +
+      '<td class="num mono">' + esc(pointData.actual_frequency_hz !== null && pointData.actual_frequency_hz !== undefined ? fmt(pointData.actual_frequency_hz, 6) : 'â€”') + '</td>' +
+      '<td class="num mono">' + esc(isNum(pointData.frequency_error_hz) ? fmt(pointData.frequency_error_hz, 6) : 'â€”') + '</td>' +
+      '<td class="num mono">' + esc(isNum(pointData.frequency_error_percent) ? fmtPercent(pointData.frequency_error_percent / 100, 3) : 'â€”') + '</td>' +
+      '<td>' + esc(pointData.selected_capacitor_label || 'â€”') + (pointData.mux_channel !== null ? ' [MUX ' + pointData.mux_channel + ']' : '') + '</td>' +
+      '<td class="num mono">' + esc(isNum(pointData.vc_volts) ? fmt(pointData.vc_volts, 6) : 'â€”') + '</td>' +
+      '<td class="num mono">' + esc(isNum(pointData.vdac_volts) ? fmt(pointData.vdac_volts, 6) : 'â€”') + '</td>' +
+      '<td class="num mono">' + esc(isNum(pointData.vd_volts) ? fmt(pointData.vd_volts, 6) : 'â€”') + '</td>' +
+      '<td class="num mono">' + esc(isNum(pointData.gain) ? fmt(pointData.gain, 4) : 'â€”') + '</td>' +
       '<td><span class="chip ' + statusClass + '">' + esc(statusText) + '</span></td>';
 
     el.sweepTableBody.appendChild(tr);
@@ -2330,12 +2355,12 @@
     el.sweepTableBody.innerHTML = '';
     el.sweepEmpty.classList.remove('is-hidden');
     el.sweepTableContainer.classList.add('is-hidden');
-    el.sweepTotalPoints.textContent = '—';
+    el.sweepTotalPoints.textContent = 'â€”';
     el.sweepCompletedPoints.textContent = '0';
     el.sweepFailedPoints.textContent = '0';
     el.sweepProgressFill.style.width = '0%';
     el.sweepProgressText.textContent = 'Ready';
-    el.sweepProgressDetail.textContent = '—';
+    el.sweepProgressDetail.textContent = 'â€”';
     setSweepUIState(false, false);
     toast('Sweep cleared.', 'ok');
   }
@@ -2398,6 +2423,747 @@
 
     downloadFile(filename, JSON.stringify(exportData, null, 2), 'application/json');
     toast('Exported sweep to ' + filename, 'ok');
+  }
+
+  /* ---------------------------- Live Control ----------------------------- */
+
+  function liveNow() { return Date.now(); }
+
+  function liveLog(direction, text, meta) {
+    var entry = { ts: liveNow(), direction: direction || 'sys', text: String(text || ''), meta: meta || null };
+    state.live.log.push(entry);
+    if (state.live.log.length > 200) state.live.log.shift();
+    renderLiveLog();
+  }
+
+  function liveStatusText() {
+    var s = state.live.status;
+    if (s === 'connected') return 'Connected';
+    if (s === 'connecting') return 'Connecting';
+    if (s === 'error') return 'Error';
+    return 'Disconnected';
+  }
+
+  function liveSetStatus(status, patch) {
+    state.live.status = status;
+    if (patch && typeof patch === 'object') {
+      Object.keys(patch).forEach(function (k) { state.live[k] = patch[k]; });
+    }
+    renderLiveStatus();
+  }
+
+  function livePortLabel(info) {
+    if (!info) return 'No port selected';
+    var vid = info.usbVendorId != null ? ('0x' + Number(info.usbVendorId).toString(16).toUpperCase()) : null;
+    var pid = info.usbProductId != null ? ('0x' + Number(info.usbProductId).toString(16).toUpperCase()) : null;
+    if (vid || pid) return 'USB ' + (vid || '?') + ':' + (pid || '?');
+    return 'Serial port selected';
+  }
+
+  function liveEnsureController() {
+    if (state.live.controller) return state.live.controller;
+    if (!F.liveControl || typeof F.liveControl.createSerialController !== 'function') {
+      throw new Error('Live control module is not loaded.');
+    }
+    state.live.controller = F.liveControl.createSerialController({
+      onStatus: function (s) {
+        state.live.status = s.status;
+        state.live.deviceVersion = s.protocolVersion || state.live.deviceVersion;
+        state.live.adcEnabled = typeof s.adcEnabled === 'boolean' ? s.adcEnabled : state.live.adcEnabled;
+        state.live.lastState = s.lastState || state.live.lastState;
+        state.live.lastTelemetryAt = s.lastMessageAt || state.live.lastTelemetryAt;
+        state.live.lastError = s.lastError || null;
+        renderLiveStatus();
+        renderLiveState();
+      },
+      onMessage: function (msg) { handleLiveMessage(msg); },
+      onError: function (message) {
+        state.live.lastError = message;
+        liveLog('err', message);
+        renderLiveStatus();
+      },
+      onLog: function (entry) {
+        state.live.log.push(entry);
+        if (state.live.log.length > 200) state.live.log.shift();
+        renderLiveLog();
+      }
+    });
+    return state.live.controller;
+  }
+
+  function renderLiveStatus() {
+    if (!el.liveConnectionPill) return;
+    var connected = state.live.status === 'connected';
+    var connecting = state.live.status === 'connecting';
+    var error = state.live.status === 'error';
+    el.liveConnectionPill.textContent = liveStatusText().toUpperCase();
+    el.liveConnectionPill.className = 'pill ' + (connected ? 'good' : connecting ? 'warn' : error ? 'bad' : '');
+    el.liveStatusBadge.textContent = liveStatusText();
+    el.liveStatusBadge.className = 'live-status-badge ' + (connected ? 'good' : connecting ? 'warn' : error ? 'bad' : '');
+    el.livePortLabel.value = livePortLabel(state.live.portInfo);
+    el.liveDeviceVersion.textContent = state.live.deviceVersion || '-';
+    el.liveAdcStatus.textContent = state.live.adcEnabled === true ? 'Enabled (ADC=1)' : state.live.adcEnabled === false ? 'Disabled (ADC=0, values unavailable)' : 'Unknown';
+    var age = state.live.lastTelemetryAt ? Math.max(0, Math.round((liveNow() - state.live.lastTelemetryAt) / 1000)) + 's ago' : 'Never';
+    el.liveLastTelemetry.textContent = age;
+    el.liveConnectBtn.disabled = connecting || connected;
+    el.liveDisconnectBtn.disabled = !connecting && !connected;
+    el.liveApplyBtn.disabled = !connected;
+    el.liveResetBtn.disabled = !connected;
+    el.liveReadStateBtn.disabled = !connected;
+    el.liveApplyCapBtn.disabled = !connected;
+    el.liveApplyWaveBtn.disabled = !connected;
+
+    var sync = state.live.syncStatus;
+    el.liveSyncPill.textContent = sync === 'synced' ? 'SYNCED' : sync === 'pending' ? 'PENDING APPLY' : sync === 'stale' ? 'TELEMETRY STALE' : 'NOT SYNCED';
+    el.liveSyncPill.className = 'pill ' + (sync === 'synced' ? 'good' : sync === 'pending' ? 'warn' : sync === 'stale' ? 'bad' : '');
+
+    var alerts = [];
+    if (!F.liveControl || !F.liveControl.createSerialController) alerts.push({ type: 'bad', text: 'Live control module is not loaded.' });
+    if (!(window.navigator && window.navigator.serial)) alerts.push({ type: 'bad', text: 'Web Serial API unavailable. Use Chrome or Edge on desktop.' });
+    if (state.live.lastError) alerts.push({ type: 'bad', text: state.live.lastError });
+    if (connected && isLiveTelemetryStale()) alerts.push({ type: 'warn', text: 'Telemetry is stale (no valid STATE received recently).' });
+    if (!connected && state.live.lastState) alerts.push({ type: 'warn', text: 'Disconnected. Last known state is shown as stale and is not being updated.' });
+    el.liveConnectionAlerts.innerHTML = alerts.map(function (a) {
+      return '<div class="alert ' + (a.type === 'bad' ? 'alert-error' : 'alert-warning') + '"><strong>' + (a.type === 'bad' ? 'Error' : 'Notice') + ':</strong> ' + esc(a.text) + '</div>';
+    }).join('');
+  }
+
+  function isLiveTelemetryStale() {
+    if (!state.live.lastTelemetryAt) return false;
+    return (liveNow() - state.live.lastTelemetryAt) > state.live.staleMs;
+  }
+
+  function getLiveReport() {
+    if (state.lastReport) return state.lastReport;
+    try {
+      return F.calculations.calculateConfiguration(gatherInput(), state.snapshotRecord ? state.snapshotRecord.hardwareSnapshot : state.config);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function refreshLiveTarget() {
+    var report = getLiveReport();
+    if (!report) {
+      state.live.target = null;
+      renderLiveTarget();
+      return null;
+    }
+    var config = report.configSnapshot || state.config;
+    var target = F.liveControl.reportToHardwareTargets(report, config);
+    target.reportStatus = report.status;
+    target.reportValid = report.valid;
+    target.config = config;
+    state.live.target = target;
+    state.live.syncStatus = computeLiveSyncStatus();
+    renderLiveTarget();
+    renderLiveStatus();
+    return target;
+  }
+
+  function computeLiveSyncStatus() {
+    if (isLiveTelemetryStale()) return 'stale';
+    var t = state.live.target;
+    var s = state.live.lastState;
+    if (!t || !t.valid) return 'not-synced';
+    if (!s || state.live.status !== 'connected') return state.live.pendingApply ? 'pending' : 'not-synced';
+    var match = s.offsetPwm === t.offset.pwm && s.vcaPwm === t.vca.pwm && s.vcoPwm === t.vco.pwm && s.capIndex === t.capIndex && s.waveIndex === t.waveIndex;
+    return match ? 'synced' : 'pending';
+  }
+
+  function fmtMvOrUnavailable(mv, adcEnabled) {
+    if (mv === -1 || adcEnabled === false) return 'Not wired / unavailable';
+    if (!isNum(mv)) return 'â€”';
+    return (mv / 1000).toFixed(3) + ' V (' + mv + ' mV)';
+  }
+
+  function renderLiveTarget() {
+    if (!el.liveTargetTableBody) return;
+    var t = state.live.target;
+    if (!t) {
+      el.liveTargetSummary.textContent = 'No calculator report yet. Run Calculate in the Calculator section, or click Refresh from Calculator.';
+      el.liveTargetTableBody.innerHTML = '<tr><td colspan="7" class="empty-row">No target calculated.</td></tr>';
+      el.liveOffsetTargetPwm.textContent = '-';
+      el.liveVcaTargetPwm.textContent = '-';
+      el.liveVcoTargetPwm.textContent = '-';
+      el.liveTargetAlerts.innerHTML = '';
+      return;
+    }
+    var s = state.live.lastState;
+    var adcEnabled = state.live.adcEnabled === true;
+    function row(name, pin, target, cmdPwm, mv) {
+      var pct = isNum(target.pwm) ? fmtPercent(target.pwm / 255, 2) : 'â€”';
+      var ev = isNum(target.pwm) ? F.liveControl.pwmToVoltage(target.pwm, target.min, target.max) : null;
+      var expected = isNum(ev) ? fmt(ev, 4) + ' V' : 'â€”';
+      var targetText = isNum(target.voltage) ? fmt(target.voltage, 6) + ' V' : 'â€”';
+      var cmdText = isNum(cmdPwm) ? String(cmdPwm) : 'â€”';
+      var meas = fmtMvOrUnavailable(mv, adcEnabled);
+      return '<tr>' +
+        '<td><span class="chip">' + esc(pin) + '</span> ' + esc(name) + '</td>' +
+        '<td class="mono">' + esc(targetText) + '</td>' +
+        '<td class="mono">' + (isNum(target.pwm) ? esc(String(target.pwm)) : 'â€”') + '</td>' +
+        '<td class="mono">' + esc(pct) + '</td>' +
+        '<td class="mono">' + esc(expected) + '</td>' +
+        '<td class="mono">' + esc(cmdText) + '</td>' +
+        '<td class="mono">' + esc(meas) + '</td>' +
+      '</tr>';
+    }
+    el.liveTargetSummary.textContent = t.valid
+      ? 'Target ready from calculator report (' + (t.reportStatus || 'unknown') + '). SET,ALL order: OFFSET,VCA,VCO.'
+      : 'Target has validation issues. Fix calculator/config before applying to hardware.';
+    el.liveTargetTableBody.innerHTML =
+      row('OFFSET', 'D11', t.offset, s ? s.offsetPwm : null, s ? s.offsetMv : -1) +
+      row('VCA', 'D10', t.vca, s ? s.vcaPwm : null, s ? s.vcaMv : -1) +
+      row('VCO', 'D9', t.vco, s ? s.vcoPwm : null, s ? s.vcoMv : -1);
+
+    el.liveOffsetTargetPwm.textContent = isNum(t.offset.pwm) ? (t.offset.pwm + ' (' + fmtPercent(t.offset.pwm / 255, 1) + ')') : '-';
+    el.liveVcaTargetPwm.textContent = isNum(t.vca.pwm) ? (t.vca.pwm + ' (' + fmtPercent(t.vca.pwm / 255, 1) + ')') : '-';
+    el.liveVcoTargetPwm.textContent = isNum(t.vco.pwm) ? (t.vco.pwm + ' (' + fmtPercent(t.vco.pwm / 255, 1) + ')') : '-';
+
+    var alerts = [];
+    if (!t.valid) alerts.push({ type: 'bad', text: t.errors.join(' | ') });
+    if (t.valid && t.reportValid === false) alerts.push({ type: 'warn', text: 'Calculator report is marked invalid; applying is blocked by default.' });
+    if (state.live.pendingApply) alerts.push({ type: 'warn', text: 'Calculator target differs from last commanded/confirmed hardware state.' });
+    el.liveTargetAlerts.innerHTML = alerts.map(function (a) {
+      return '<div class="alert ' + (a.type === 'bad' ? 'alert-error' : 'alert-warning') + '"><strong>' + (a.type === 'bad' ? 'Blocked' : 'Notice') + ':</strong> ' + esc(a.text) + '</div>';
+    }).join('');
+
+    // Update mux selects to calculator selection (without forcing apply)
+    if (t.capValid && el.liveCapSelect && !el.liveCapSelect.matches(':focus')) {
+      el.liveCapSelect.value = String(t.capIndex);
+    }
+    if (t.waveValid && el.liveWaveSelect && !el.liveWaveSelect.matches(':focus')) {
+      el.liveWaveSelect.value = String(t.waveIndex);
+    }
+  }
+
+  function renderLiveState() {
+    var s = state.live.lastState;
+    if (!s) return;
+    el.liveOffsetCmdPwm.textContent = String(s.offsetPwm);
+    el.liveVcaCmdPwm.textContent = String(s.vcaPwm);
+    el.liveVcoCmdPwm.textContent = String(s.vcoPwm);
+    el.liveOffsetMeas.textContent = fmtMvOrUnavailable(s.offsetMv, state.live.adcEnabled === true);
+    el.liveVcaMeas.textContent = fmtMvOrUnavailable(s.vcaMv, state.live.adcEnabled === true);
+    el.liveVcoMeas.textContent = fmtMvOrUnavailable(s.vcoMv, state.live.adcEnabled === true);
+    var cap = F.liveControl.describeCapIndex(s.capIndex);
+    var wave = F.liveControl.describeWaveIndex(s.waveIndex);
+    el.liveCapCmd.textContent = cap ? (cap.index + ' (' + cap.label + ')') : String(s.capIndex);
+    el.liveWaveCmd.textContent = wave ? (wave.index + ' (' + wave.label + ')') : String(s.waveIndex);
+    el.liveStateRaw.value = s.raw || '-';
+    renderLiveButtons(F.liveControl.decodeButtons(s.buttonsMask));
+    state.live.syncStatus = computeLiveSyncStatus();
+    renderLiveStatus();
+    renderLiveTarget();
+  }
+
+  function renderLiveButtons(map) {
+    F.liveControl.BUTTON_NAMES.forEach(function (name) {
+      var node = val('live-btn-' + name);
+      var wrap = node ? node.closest('.live-button') : null;
+      var pressed = !!(map && map[name]);
+      if (node) node.textContent = pressed ? 'Pressed' : 'Released';
+      if (wrap) wrap.classList.toggle('is-pressed', pressed);
+    });
+  }
+
+  function renderLiveLog() {
+    if (!el.liveLog) return;
+    var lines = state.live.log.slice(-120).map(function (e) {
+      var t = new Date(e.ts).toLocaleTimeString();
+      return '[' + t + '] ' + e.direction.toUpperCase() + ' ' + e.text;
+    });
+    el.liveLog.textContent = lines.join('\n');
+    el.liveLog.scrollTop = el.liveLog.scrollHeight;
+  }
+
+  function handleLiveMessage(msg) {
+    if (!msg) return;
+    if (msg.type === 'state') {
+      state.live.lastState = msg;
+      state.live.lastTelemetryAt = liveNow();
+      state.live.lastError = null;
+      renderLiveState();
+    } else if (msg.type === 'button_event') {
+      // Update monitor immediately from event.
+      var current = state.live.lastState ? F.liveControl.decodeButtons(state.live.lastState.buttonsMask) : F.liveControl.decodeButtons(0);
+      current[msg.name] = !!msg.pressed;
+      if (state.live.lastState) {
+        state.live.lastState.buttonsMask = F.liveControl.encodeButtons(current);
+      }
+      renderLiveButtons(current);
+      handlePhysicalButtonEvent(msg);
+    } else if (msg.type === 'ok') {
+      state.live.lastAck = msg.raw;
+      el.liveLastAck.textContent = msg.raw;
+      if (msg.command === 'RESET') {
+        // Firmware already reset locally; reconcile with GET/next STATE.
+        liveLog('sys', 'RESET acknowledged by device; requesting STATE reconciliation.');
+        requestLiveState().catch(function (e) { liveLog('err', 'Post-reset GET failed: ' + (e.message || e)); });
+      }
+    } else if (msg.type === 'err') {
+      state.live.lastAck = msg.raw;
+      state.live.lastError = 'Device ERR: ' + msg.reason;
+      el.liveLastAck.textContent = msg.raw;
+      renderLiveStatus();
+    } else if (msg.type === 'pong') {
+      state.live.lastAck = msg.raw;
+      el.liveLastAck.textContent = msg.raw;
+    } else if (msg.type === 'hello' || msg.type === 'ready') {
+      state.live.deviceVersion = msg.version;
+      state.live.adcEnabled = !!msg.adcEnabled;
+      renderLiveStatus();
+    }
+  }
+
+  function handlePhysicalButtonEvent(msg) {
+    // Press edges only. Do not send redundant RESET command for physical RESET.
+    if (!msg.pressed) return;
+    if (msg.name === 'RESET') {
+      liveLog('sys', 'Physical RESET pressed (device handles reset locally). Waiting for STATE...');
+      // Do not send RESET. Request state after a short delay in case no auto-state arrives.
+      window.setTimeout(function () {
+        if (state.live.status === 'connected') requestLiveState().catch(function () {});
+      }, 250);
+      return;
+    }
+
+    // Map physical controls to existing calculator workflow.
+    // LEFT/RIGHT move focused field; UP/DOWN adjust value; SELECT applies.
+    var fields = ['frequency', 'amplitude', 'offset', 'signal', 'capacitor'];
+    var idx = fields.indexOf(state.live.focusedField);
+    if (idx < 0) idx = 0;
+
+    if (msg.name === 'LEFT') {
+      state.live.focusedField = fields[(idx + fields.length - 1) % fields.length];
+      toast('Live focus: ' + state.live.focusedField, 'ok');
+      return;
+    }
+    if (msg.name === 'RIGHT') {
+      state.live.focusedField = fields[(idx + 1) % fields.length];
+      toast('Live focus: ' + state.live.focusedField, 'ok');
+      return;
+    }
+    if (msg.name === 'UP' || msg.name === 'DOWN') {
+      var dir = msg.name === 'UP' ? 1 : -1;
+      adjustFocusedCalculatorField(state.live.focusedField, dir);
+      refreshLiveTarget();
+      if (state.live.applyEnabled && state.live.status === 'connected') {
+        scheduleLiveApply();
+      }
+      return;
+    }
+    if (msg.name === 'SELECT') {
+      // Apply/activate current calculator target.
+      if (state.live.status === 'connected') {
+        applyLiveTarget().catch(function (e) { toast('Apply failed: ' + (e.message || e), 'bad'); });
+      } else {
+        onCalculate();
+      }
+    }
+  }
+
+  function adjustFocusedCalculatorField(field, dir) {
+    // Uses existing input semantics/ranges by adjusting form values.
+    if (field === 'frequency') {
+      var f = Number(el.frequency.value);
+      if (!isNum(f) || f <= 0) f = 1000;
+      // geometric-ish step: 1,2,5 sequence by decade
+      var step = niceStep(f);
+      var next = clamp(f + dir * step, state.config.general.frequencyMinHz, state.config.general.frequencyMaxHz);
+      el.frequency.value = String(Number(next.toPrecision(6)));
+      return;
+    }
+    if (field === 'amplitude') {
+      var mode = checked('amplitudeMode') || 'amplitude';
+      if (mode === 'gain') {
+        var g = Number(el.gain.value);
+        if (!isNum(g)) g = 1;
+        el.gain.value = String(clamp(g + dir * 0.01, 0, 100).toFixed(4));
+      } else {
+        var a = Number(el.amplitude.value);
+        if (!isNum(a)) a = state.config.general.defaultAmplitudeVpp;
+        el.amplitude.value = String(clamp(a + dir * 0.1, 0.01, 100).toFixed(3));
+      }
+      return;
+    }
+    if (field === 'offset') {
+      var o = Number(el.offset.value);
+      if (!isNum(o)) o = 0;
+      el.offset.value = String(clamp(o + dir * 0.1, -100, 100).toFixed(3));
+      return;
+    }
+    if (field === 'signal') {
+      var order = ['sine', 'triangle', 'square'];
+      var cur = el.signal.value || 'sine';
+      var i = order.indexOf(cur); if (i < 0) i = 0;
+      el.signal.value = order[(i + (dir > 0 ? 1 : 2)) % 3];
+      return;
+    }
+    if (field === 'capacitor') {
+      var opts = Array.prototype.slice.call(el.forcedCap.options || []);
+      if (!opts.length) return;
+      // if auto, switch to forced on first move
+      var capMode = checked('capMode') || 'auto';
+      if (capMode === 'auto') {
+        setRadio('capMode', 'forced');
+        updateCapModeUI();
+      }
+      var currentIndex = el.forcedCap.selectedIndex >= 0 ? el.forcedCap.selectedIndex : 0;
+      var nextIndex = clamp(currentIndex + dir, 0, opts.length - 1);
+      el.forcedCap.selectedIndex = nextIndex;
+    }
+  }
+
+  function niceStep(value) {
+    var abs = Math.abs(value);
+    if (abs >= 1000000) return 100000;
+    if (abs >= 100000) return 10000;
+    if (abs >= 10000) return 1000;
+    if (abs >= 1000) return 100;
+    if (abs >= 100) return 10;
+    if (abs >= 10) return 1;
+    if (abs >= 1) return 0.1;
+    return 0.01;
+  }
+
+  async function chooseLivePort() {
+    var controller = liveEnsureController();
+    try {
+      var info = await controller.requestPort();
+      state.live.portInfo = info;
+      state.live.lastError = null;
+      liveLog('sys', 'Port selected: ' + livePortLabel(info));
+      renderLiveStatus();
+    } catch (e) {
+      if (e && (e.name === 'NotFoundError' || /No port selected/i.test(e.message || ''))) {
+        liveLog('sys', 'Port selection cancelled.');
+        return;
+      }
+      state.live.lastError = e.message || String(e);
+      liveLog('err', state.live.lastError);
+      renderLiveStatus();
+    }
+  }
+
+  async function connectLive() {
+    var controller = liveEnsureController();
+    try {
+      refreshLiveTarget();
+      liveSetStatus('connecting', { lastError: null });
+      await controller.connect();
+      state.live.portInfo = controller.getState().portInfo || state.live.portInfo;
+      state.live.status = 'connected';
+      state.live.lastError = null;
+      startLivePolling();
+      // Do not auto-apply on connect. Read board state first; user chooses.
+      toast('Connected to FunGen device.', 'ok');
+      renderLiveStatus();
+      renderLiveState();
+      state.live.syncStatus = computeLiveSyncStatus();
+      renderLiveStatus();
+    } catch (e) {
+      stopLivePolling();
+      state.live.status = 'error';
+      state.live.lastError = e.message || String(e);
+      liveLog('err', 'Connect failed: ' + state.live.lastError);
+      renderLiveStatus();
+      toast('Connection failed: ' + state.live.lastError, 'bad');
+    }
+  }
+
+  async function disconnectLive() {
+    var controller = liveEnsureController();
+    try {
+      stopLivePolling();
+      await controller.disconnect();
+      state.live.status = 'disconnected';
+      state.live.lastError = null;
+      liveLog('sys', 'Disconnected. Last known state kept as stale.');
+      renderLiveStatus();
+    } catch (e) {
+      state.live.lastError = e.message || String(e);
+      renderLiveStatus();
+    }
+  }
+
+  function startLivePolling() {
+    stopLivePolling();
+    state.live.pollTimer = window.setInterval(function () {
+      pollLiveState().catch(function () {});
+    }, 400);
+  }
+  function stopLivePolling() {
+    if (state.live.pollTimer) {
+      window.clearInterval(state.live.pollTimer);
+      state.live.pollTimer = null;
+    }
+  }
+
+  async function pollLiveState() {
+    if (state.live.status !== 'connected' || state.live.pollInFlight) return;
+    if (state.live.applying) return; // avoid interleaving GET with command waiters unnecessarily
+    state.live.pollInFlight = true;
+    try {
+      await requestLiveState(1500);
+    } catch (e) {
+      // timeout/error is shown but do not spam modal
+      state.live.lastError = e.message || String(e);
+      renderLiveStatus();
+    } finally {
+      state.live.pollInFlight = false;
+    }
+  }
+
+  async function requestLiveState(timeoutMs) {
+    var controller = liveEnsureController();
+    if (state.live.status !== 'connected') throw new Error('Not connected.');
+    state.live.lastCommand = 'GET';
+    el.liveLastCommand.textContent = 'GET';
+    var msg = await controller.sendCommand('GET\n', {
+      timeoutMs: timeoutMs || 2000,
+      expect: function (m) { return m.type === 'state'; }
+    });
+    // handleMessage already called by controller; but ensure
+    if (msg && msg.type === 'state') {
+      state.live.lastAck = msg.raw;
+      el.liveLastAck.textContent = msg.raw;
+    }
+    return msg;
+  }
+
+  function liveTargetSignature(t) {
+    if (!t || !t.valid) return null;
+    return [t.offset.pwm, t.vca.pwm, t.vco.pwm, t.capIndex, t.waveIndex].join(',');
+  }
+
+  var liveApplyTimer = null;
+  function scheduleLiveApply() {
+    if (!state.live.applyEnabled || state.live.status !== 'connected') return;
+    if (liveApplyTimer) window.clearTimeout(liveApplyTimer);
+    liveApplyTimer = window.setTimeout(function () {
+      liveApplyTimer = null;
+      applyLiveTarget().catch(function (e) {
+        liveLog('err', 'Auto-apply failed: ' + (e.message || e));
+      });
+    }, 200); // coalesce rapid changes
+  }
+
+  async function applyLiveTarget() {
+    var controller = liveEnsureController();
+    if (state.live.status !== 'connected') throw new Error('Not connected.');
+    var t = refreshLiveTarget();
+    if (!t || !t.valid) {
+      var msg = 'Cannot apply: ' + ((t && t.errors && t.errors.join('; ')) || 'invalid target');
+      state.live.lastError = msg;
+      renderLiveStatus();
+      throw new Error(msg);
+    }
+
+    var sig = liveTargetSignature(t);
+    if (sig && sig === state.live.lastAppliedSignature && computeLiveSyncStatus() === 'synced') {
+      return;
+    }
+
+    state.live.applying = true;
+    renderLiveStatus();
+    try {
+      // Apply mux selections first (only valid indices), then SET,ALL.
+      if (t.capValid) {
+        state.live.lastCommand = 'MUX,CAP,' + t.capIndex;
+        el.liveLastCommand.textContent = state.live.lastCommand;
+        var capOk = await controller.sendCommand(F.liveControl.formatCommand('MUX_CAP', t.capIndex), {
+          timeoutMs: 2000,
+          expect: function (m) { return m.type === 'ok' && m.command === 'MUX' && m.subcommand === 'CAP'; }
+        });
+        state.live.lastAck = capOk.raw; el.liveLastAck.textContent = capOk.raw;
+      }
+      if (t.waveValid) {
+        state.live.lastCommand = 'MUX,WAVE,' + t.waveIndex;
+        el.liveLastCommand.textContent = state.live.lastCommand;
+        var waveOk = await controller.sendCommand(F.liveControl.formatCommand('MUX_WAVE', t.waveIndex), {
+          timeoutMs: 2000,
+          expect: function (m) { return m.type === 'ok' && m.command === 'MUX' && m.subcommand === 'WAVE'; }
+        });
+        state.live.lastAck = waveOk.raw; el.liveLastAck.textContent = waveOk.raw;
+      }
+
+      var cmd = F.liveControl.formatCommand('SET_ALL', t.offset.pwm, t.vca.pwm, t.vco.pwm);
+      state.live.lastCommand = cmd.trim();
+      el.liveLastCommand.textContent = state.live.lastCommand;
+      var ok = await controller.sendCommand(cmd, {
+        timeoutMs: 2000,
+        expect: function (m) { return m.type === 'ok' && m.command === 'SET' && m.subcommand === 'ALL'; }
+      });
+      state.live.lastAck = ok.raw;
+      el.liveLastAck.textContent = ok.raw;
+      state.live.lastAppliedSignature = sig;
+      state.live.pendingApply = false;
+      state.live.lastError = null;
+
+      // Reconcile with STATE
+      await requestLiveState(2000).catch(function () {});
+      state.live.syncStatus = computeLiveSyncStatus();
+      renderLiveStatus();
+      toast('Hardware updated (SET,ALL acknowledged).', 'ok');
+    } finally {
+      state.live.applying = false;
+      renderLiveStatus();
+    }
+  }
+
+  async function applyLiveReset() {
+    var controller = liveEnsureController();
+    if (state.live.status !== 'connected') throw new Error('Not connected.');
+    state.live.applying = true;
+    try {
+      state.live.lastCommand = 'RESET';
+      el.liveLastCommand.textContent = 'RESET';
+      var ok = await controller.sendCommand('RESET\n', {
+        timeoutMs: 2000,
+        expect: function (m) { return m.type === 'ok' && m.command === 'RESET'; }
+      });
+      state.live.lastAck = ok.raw;
+      el.liveLastAck.textContent = ok.raw;
+      // Reconcile with returned/next STATE
+      await requestLiveState(2000).catch(function () {});
+      // After reset, calculator target may differ; mark pending.
+      state.live.lastAppliedSignature = null;
+      state.live.syncStatus = computeLiveSyncStatus();
+      renderLiveStatus();
+      toast('Device reset acknowledged. UI reconciled to hardware state.', 'ok');
+    } finally {
+      state.live.applying = false;
+      renderLiveStatus();
+    }
+  }
+
+  async function applyCapMuxOnly() {
+    var controller = liveEnsureController();
+    if (state.live.status !== 'connected') throw new Error('Not connected.');
+    var idx = Number(el.liveCapSelect.value);
+    if (!Number.isInteger(idx) || idx < 0 || idx > 6) throw new Error('Invalid capacitor mux index.');
+    state.live.lastCommand = 'MUX,CAP,' + idx;
+    el.liveLastCommand.textContent = state.live.lastCommand;
+    var ok = await controller.sendCommand(F.liveControl.formatCommand('MUX_CAP', idx), {
+      timeoutMs: 2000,
+      expect: function (m) { return m.type === 'ok' && m.command === 'MUX' && m.subcommand === 'CAP'; }
+    });
+    state.live.lastAck = ok.raw; el.liveLastAck.textContent = ok.raw;
+    await requestLiveState(1500).catch(function () {});
+  }
+
+  async function applyWaveMuxOnly() {
+    var controller = liveEnsureController();
+    if (state.live.status !== 'connected') throw new Error('Not connected.');
+    var idx = Number(el.liveWaveSelect.value);
+    if (!Number.isInteger(idx) || idx < 0 || idx > 2) throw new Error('Invalid waveform mux index.');
+    state.live.lastCommand = 'MUX,WAVE,' + idx;
+    el.liveLastCommand.textContent = state.live.lastCommand;
+    var ok = await controller.sendCommand(F.liveControl.formatCommand('MUX_WAVE', idx), {
+      timeoutMs: 2000,
+      expect: function (m) { return m.type === 'ok' && m.command === 'MUX' && m.subcommand === 'WAVE'; }
+    });
+    state.live.lastAck = ok.raw; el.liveLastAck.textContent = ok.raw;
+    await requestLiveState(1500).catch(function () {});
+  }
+
+  function initLiveControlUI() {
+    el.liveConnectionPill = val('live-connection-pill');
+    el.liveSyncPill = val('live-sync-pill');
+    el.liveStatusBadge = val('live-status-badge');
+    el.livePortLabel = val('live-port-label');
+    el.liveProtocol = val('live-protocol');
+    el.liveDeviceVersion = val('live-device-version');
+    el.liveAdcStatus = val('live-adc-status');
+    el.liveLastTelemetry = val('live-last-telemetry');
+    el.liveConnectionAlerts = val('live-connection-alerts');
+    el.liveChoosePortBtn = val('live-choose-port-btn');
+    el.liveConnectBtn = val('live-connect-btn');
+    el.liveDisconnectBtn = val('live-disconnect-btn');
+    el.liveApplyEnabled = val('live-apply-enabled');
+    el.liveRefreshTargetBtn = val('live-refresh-target-btn');
+    el.liveApplyBtn = val('live-apply-btn');
+    el.liveReadStateBtn = val('live-read-state-btn');
+    el.liveResetBtn = val('live-reset-btn');
+    el.liveTargetSummary = val('live-target-summary');
+    el.liveTargetTableBody = val('live-target-table-body');
+    el.liveTargetAlerts = val('live-target-alerts');
+    el.liveOffsetTargetPwm = val('live-offset-target-pwm');
+    el.liveVcaTargetPwm = val('live-vca-target-pwm');
+    el.liveVcoTargetPwm = val('live-vco-target-pwm');
+    el.liveOffsetCmdPwm = val('live-offset-cmd-pwm');
+    el.liveVcaCmdPwm = val('live-vca-cmd-pwm');
+    el.liveVcoCmdPwm = val('live-vco-cmd-pwm');
+    el.liveOffsetMeas = val('live-offset-meas');
+    el.liveVcaMeas = val('live-vca-meas');
+    el.liveVcoMeas = val('live-vco-meas');
+    el.liveCapSelect = val('live-cap-select');
+    el.liveWaveSelect = val('live-wave-select');
+    el.liveCapHint = val('live-cap-hint');
+    el.liveApplyCapBtn = val('live-apply-cap-btn');
+    el.liveApplyWaveBtn = val('live-apply-wave-btn');
+    el.liveSyncMuxFromCalcBtn = val('live-sync-mux-from-calc-btn');
+    el.liveCapCmd = val('live-cap-cmd');
+    el.liveWaveCmd = val('live-wave-cmd');
+    el.liveLastCommand = val('live-last-command');
+    el.liveLastAck = val('live-last-ack');
+    el.liveStateRaw = val('live-state-raw');
+    el.liveLog = val('live-log');
+    el.liveClearLogBtn = val('live-clear-log-btn');
+    el.liveButtonNote = val('live-button-note');
+
+    if (!el.liveConnectionPill) return; // view not present
+
+    // Populate cap select with firmware-valid channels only (0-6)
+    el.liveCapSelect.innerHTML = F.liveControl.CAP_CHANNELS.map(function (c) {
+      return '<option value="' + c.index + '">' + c.index + ' - ' + esc(c.label) + '</option>';
+    }).join('');
+
+    el.liveChoosePortBtn.addEventListener('click', function () { chooseLivePort(); });
+    el.liveConnectBtn.addEventListener('click', function () { connectLive(); });
+    el.liveDisconnectBtn.addEventListener('click', function () { disconnectLive(); });
+    el.liveRefreshTargetBtn.addEventListener('click', function () { refreshLiveTarget(); toast('Live target refreshed from calculator.', 'ok'); });
+    el.liveApplyBtn.addEventListener('click', function () { applyLiveTarget().catch(function (e) { toast(e.message || String(e), 'bad'); }); });
+    el.liveReadStateBtn.addEventListener('click', function () { requestLiveState().catch(function (e) { toast(e.message || String(e), 'bad'); }); });
+    el.liveResetBtn.addEventListener('click', function () { applyLiveReset().catch(function (e) { toast(e.message || String(e), 'bad'); }); });
+    el.liveApplyCapBtn.addEventListener('click', function () { applyCapMuxOnly().catch(function (e) { toast(e.message || String(e), 'bad'); }); });
+    el.liveApplyWaveBtn.addEventListener('click', function () { applyWaveMuxOnly().catch(function (e) { toast(e.message || String(e), 'bad'); }); });
+    el.liveSyncMuxFromCalcBtn.addEventListener('click', function () { refreshLiveTarget(); renderLiveTarget(); toast('Mux selects synced to calculator selection (not applied).', 'ok'); });
+    el.liveApplyEnabled.addEventListener('change', function () {
+      state.live.applyEnabled = !!el.liveApplyEnabled.checked;
+      if (state.live.applyEnabled) {
+        refreshLiveTarget();
+        if (state.live.status === 'connected') scheduleLiveApply();
+      }
+    });
+    el.liveClearLogBtn.addEventListener('click', function () { state.live.log = []; renderLiveLog(); });
+
+    // Refresh target when calculator inputs change (no auto-send unless enabled)
+    ['frequency','signal-type','amplitude-vpp','vca-gain','dc-offset','vca-model','forced-cap'].forEach(function (id) {
+      var node = val(id);
+      if (!node) return;
+      node.addEventListener('change', function () { refreshLiveTarget(); if (state.live.applyEnabled && state.live.status === 'connected') scheduleLiveApply(); });
+      node.addEventListener('input', function () { state.live.pendingApply = true; state.live.syncStatus = computeLiveSyncStatus(); renderLiveStatus(); });
+    });
+    $$('input[name="amplitudeMode"]').forEach(function (input) { input.addEventListener('change', function () { refreshLiveTarget(); }); });
+    $$('input[name="capMode"]').forEach(function (input) { input.addEventListener('change', function () { refreshLiveTarget(); }); });
+
+    // Keep telemetry age updated
+    window.setInterval(function () {
+      if (!el.liveLastTelemetry) return;
+      if (state.live.lastTelemetryAt) {
+        el.liveLastTelemetry.textContent = Math.max(0, Math.round((liveNow() - state.live.lastTelemetryAt) / 1000)) + 's ago';
+        if (state.live.status === 'connected') {
+          var stale = isLiveTelemetryStale();
+          if (stale && state.live.syncStatus !== 'stale') { state.live.syncStatus = 'stale'; renderLiveStatus(); }
+        }
+      }
+    }, 1000);
+
+    refreshLiveTarget();
+    renderLiveStatus();
+    renderLiveLog();
   }
 
   function init() {
@@ -2512,7 +3278,12 @@
     renderRecords();
     renderSettings(state.config);
     updateSweepEmptyCapCount();
+    initLiveControlUI();
   }
 
   document.addEventListener('DOMContentLoaded', init);
 })();
+
+
+
+
